@@ -2,6 +2,8 @@
 
 [![CI](https://github.com/NghiaNguyen170192/golden-rule-game/actions/workflows/ci.yml/badge.svg)](https://github.com/NghiaNguyen170192/golden-rule-game/actions/workflows/ci.yml)
 
+▶ **Play online:** https://nghianguyen170192.github.io/golden-rule-game/
+
 A gentle Phaser game that teaches children the **Golden Rule** and **Đệ Tử Quy** through an open village, an AI companion (**Mầm / Sprout**), Socratic questions and open reasoning. Design principles: [PRINCIPLES.md](PRINCIPLES.md).
 
 ## Run
