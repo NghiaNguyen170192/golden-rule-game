@@ -104,11 +104,8 @@ export class VillageScene extends Phaser.Scene {
   private kittenBush: Phaser.GameObjects.Image | null = null;
   private meowAt = 0;
   private litter = new Map<string, Phaser.GameObjects.Text>();
-  private walkable: boolean[][] = [];
   private guideOn = (typeof localStorage === "undefined" ? null : localStorage.getItem(GUIDE_KEY)) !== "off";
-  private guideLayer!: Phaser.GameObjects.Graphics;
   private guidePointer!: Phaser.GameObjects.Text;
-  private guidePath: Array<{ x: number; y: number }> = [];
   private guideTarget: { x: number; y: number } | null = null;
   private guideAt = 0;
   private guideLabel = "";
@@ -137,7 +134,6 @@ export class VillageScene extends Phaser.Scene {
     this.drawKindnessTree();
     this.scatterNature(rand);
     this.spawnNpcs();
-    this.buildWalkable();
     this.syncQuests();
 
     const start = this.tileCenter(19, 15);
@@ -161,7 +157,6 @@ export class VillageScene extends Phaser.Scene {
       this.marker.setPosition(p.worldX, p.worldY).setVisible(true).setAlpha(0.6);
     });
 
-    this.guideLayer = this.add.graphics().setDepth(-5);
     this.guidePointer = this.add.text(0, 0, "⬇️", { fontSize: "26px" }).setOrigin(0.5, 1).setDepth(20001).setVisible(false);
 
     journal.onChange(() => {
@@ -492,18 +487,6 @@ export class VillageScene extends Phaser.Scene {
 
   // ---- Suggested route ------------------------------------------------------
 
-  private buildWalkable(): void {
-    this.walkable = [];
-    for (let r = 0; r < MAP_ROWS; r++) {
-      const row: boolean[] = [];
-      for (let c = 0; c < MAP_COLS; c++) {
-        const p = this.tileCenter(c, r);
-        row.push(!this.blocked(p.x, p.y));
-      }
-      this.walkable.push(row);
-    }
-  }
-
   private goalPos(goal: Goal): { x: number; y: number } | null {
     const npcPos = (id: string) => {
       const npc = this.npcs.find((n) => n.scenario.npc.id === id);
@@ -533,55 +516,6 @@ export class VillageScene extends Phaser.Scene {
     }
   }
 
-  /**
-   * Cheapest walk over walkable tiles, from the player to the goal. Dirt paths cost less
-   * than grass, so the suggested route follows the village roads like a real walk would.
-   */
-  private findPath(from: { x: number; y: number }, to: { x: number; y: number }): Array<{ x: number; y: number }> {
-    const clampC = (v: number) => Phaser.Math.Clamp(Math.floor(v / T), 0, MAP_COLS - 1);
-    const clampR = (v: number) => Phaser.Math.Clamp(Math.floor(v / T), 0, MAP_ROWS - 1);
-    const sc = clampC(from.x);
-    const sr = clampR(from.y);
-    const gc = clampC(to.x);
-    const gr = clampR(to.y);
-    const n = MAP_COLS * MAP_ROWS;
-    const dist = new Int32Array(n).fill(0x7fffffff);
-    const prev = new Int32Array(n).fill(-1);
-    const start = sr * MAP_COLS + sc;
-    dist[start] = 0;
-    // Dial's algorithm: step costs are small integers, so a bucket queue is enough.
-    const buckets: number[][] = [[start]];
-    let end = -1;
-    for (let d = 0; d < buckets.length && end < 0; d++) {
-      const bucket = buckets[d];
-      if (!bucket) continue;
-      for (const cur of bucket) {
-        if (dist[cur] !== d) continue;
-        const c = cur % MAP_COLS;
-        const r = (cur - c) / MAP_COLS;
-        if (Math.abs(c - gc) <= 1 && Math.abs(r - gr) <= 1) {
-          end = cur;
-          break;
-        }
-        for (const [dc, dr] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
-          const nc = c + dc;
-          const nr = r + dr;
-          if (nc < 0 || nr < 0 || nc >= MAP_COLS || nr >= MAP_ROWS || !this.walkable[nr]![nc]) continue;
-          const ni = nr * MAP_COLS + nc;
-          const nd = d + (this.path.has(`${nc},${nr}`) ? 1 : 3);
-          if (nd >= dist[ni]!) continue;
-          dist[ni] = nd;
-          prev[ni] = cur;
-          (buckets[nd] ??= []).push(ni);
-        }
-      }
-    }
-    if (end < 0) return [];
-    const out: Array<{ x: number; y: number }> = [];
-    for (let i = end; i !== start; i = prev[i]!) out.push(this.tileCenter(i % MAP_COLS, Math.floor(i / MAP_COLS)));
-    return out.reverse();
-  }
-
   private refreshGuide(announce: boolean): void {
     if (!this.player) return;
     this.guideAt = this.time.now;
@@ -593,23 +527,13 @@ export class VillageScene extends Phaser.Scene {
     }
     const pos = s && this.guideOn ? this.goalPos(s.goal) : null;
     this.guideTarget = pos;
-    this.guidePath = pos ? this.findPath(this.player, pos) : [];
   }
 
   private drawGuide(): void {
-    const g = this.guideLayer;
-    g.clear();
     const show = !this.locked && this.guideTarget !== null;
     this.guidePointer.setVisible(show);
     if (!show) return;
     const now = this.time.now;
-    this.guidePath.forEach((p, i) => {
-      if (i === 0) return;
-      const pulse = (Math.sin(now / 180 - i * 0.7) + 1) / 2;
-      g.fillStyle(0x3a2a1a, 0.35).fillCircle(p.x, p.y + 2, 8);
-      g.fillStyle(0xffffff, 0.9).fillCircle(p.x, p.y, 7 + pulse * 1.5);
-      g.fillStyle(0xffc93c, 0.75 + pulse * 0.25).fillCircle(p.x, p.y, 5 + pulse * 1.5);
-    });
     const target = this.guideTarget!;
     this.guidePointer.setPosition(target.x, target.y - 118 + Math.sin(now / 220) * 6);
   }

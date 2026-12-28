@@ -25,7 +25,7 @@ npm run build      # static build in dist/
 - After an unkind choice you can **go back and fix it**. Fixing counts as much as getting it right.
 - Every reflection becomes a page in the **Wisdom Journal** and a blossom on the **Kindness Tree**. There are no scores.
 - Met someone already? **🚪 Exit** leaves the conversation without recording anything.
-- **🧭 Route** (top bar) suggests where to go next and draws a dotted trail along the roads. Click it to turn it off.
+- **🧭 Route** (top bar) suggests where to go next and puts a ⬇️ over the place. Click it to turn it off.
 - **🎯 Quests** are small games that practise the same values, with no timers and no failing:
   - 🐈 **Mướp the lost cat** (after meeting Grandma Năm): follow the “meow~”, find her in a bush, walk her home.
   - 🧹 **A tidy village** (after meeting Uncle Ba): walk over litter on the paths to pick it up.
@@ -38,7 +38,7 @@ npm run build      # static build in dist/
 |---|---|
 | `src/content/scenarios.ts` | All 7 scenarios as data: NPC, choices, Socratic questions, Đệ Tử Quy line, kind alternatives, repair |
 | `src/ai/reasoner.ts` | `Reasoner` interface + `LocalReasoner`: reads free-text ideas, replies to feelings, builds the reasoning chain, evaluates the child's "why" |
-| `src/game/VillageScene.ts` | Village map, houses, NPCs, proximity trigger, Kindness Tree, cat and litter games, route trail |
+| `src/game/VillageScene.ts` | Village map, houses, NPCs, proximity trigger, Kindness Tree, cat and litter games, route marker |
 | `src/route.ts` | The suggested route: which person or quest comes next |
 | `src/quests.ts` | Quest state (cat, litter, riddles), saved in `localStorage` |
 | `src/content/quiz.ts` | Kindness Tree riddles, one per scene |
