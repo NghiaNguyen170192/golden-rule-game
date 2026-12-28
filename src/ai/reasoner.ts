@@ -196,7 +196,7 @@ export class LocalReasoner implements Reasoner {
     }
     steps.push({
       icon: "📜",
-      label: { vi: "Ông bà xưa dạy (Đệ Tử Quy)", en: "Old wisdom (Đệ Tử Quy)" },
+      label: { vi: "Ông bà xưa dạy", en: "Old wisdom" },
       text: { vi: `“${scenario.dtq.han}” — ${scenario.dtq.meaning.vi}`, en: `“${scenario.dtq.han}” — ${scenario.dtq.meaning.en}` },
     });
     steps.push({

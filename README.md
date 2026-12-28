@@ -24,7 +24,13 @@ npm run build      # static build in dist/
 - Say *why* (a card, or your own words). Mầm names the kind of thinking it sees.
 - After an unkind choice you can **go back and fix it**. Fixing counts as much as getting it right.
 - Every reflection becomes a page in the **Wisdom Journal** and a blossom on the **Kindness Tree**. There are no scores.
-- 🔊 on any line reads it aloud. 🇻🇳 / 🇬🇧 switches language at any time.
+- Met someone already? **🚪 Exit** leaves the conversation without recording anything.
+- **🧭 Route** (top bar) suggests where to go next and draws a dotted trail along the roads. Click it to turn it off.
+- **🎯 Quests** are small games that practise the same values, with no timers and no failing:
+  - 🐈 **Mướp the lost cat** (after meeting Grandma Năm): follow the “meow~”, find her in a bush, walk her home.
+  - 🧹 **A tidy village** (after meeting Uncle Ba): walk over litter on the paths to pick it up.
+  - 🌳 **Kindness Tree riddles**: each person you meet unlocks a riddle that moves their lesson to a new place. An unkind answer gets a Socratic hint and another try.
+- 🇻🇳 / 🇬🇧 switches language at any time.
 
 ## Code map
 
@@ -32,10 +38,14 @@ npm run build      # static build in dist/
 |---|---|
 | `src/content/scenarios.ts` | All 7 scenarios as data: NPC, choices, Socratic questions, Đệ Tử Quy line, kind alternatives, repair |
 | `src/ai/reasoner.ts` | `Reasoner` interface + `LocalReasoner`: reads free-text ideas, replies to feelings, builds the reasoning chain, evaluates the child's "why" |
-| `src/game/VillageScene.ts` | Village map, houses, NPCs, proximity trigger, Kindness Tree |
+| `src/game/VillageScene.ts` | Village map, houses, NPCs, proximity trigger, Kindness Tree, cat and litter games, route trail |
+| `src/route.ts` | The suggested route: which person or quest comes next |
+| `src/quests.ts` | Quest state (cat, litter, riddles), saved in `localStorage` |
+| `src/content/quiz.ts` | Kindness Tree riddles, one per scene |
+| `src/ui/quiz.ts` | The riddle window |
 | `src/game/doll.ts` | Mana Seed paper-doll characters (body, outfit, hair) |
 | `src/ui/dialogue.ts` | The conversation loop (choose → reflect → reason → why → repair → journal) |
-| `src/ui/hud.ts` | Title screen, language toggle, Wisdom Journal |
+| `src/ui/hud.ts` | Title screen, route chip, quests, Wisdom Journal, language toggle, Sprout's notes |
 | `src/journal.ts` | Journal and NPC state, saved in `localStorage` |
 
 ## Assets

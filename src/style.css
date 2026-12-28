@@ -80,10 +80,17 @@ body {
   position: absolute;
   top: 12px;
   right: 12px;
+  left: 12px;
   display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 10px;
   align-items: center;
+  pointer-events: none;
   z-index: 5;
+}
+.hud > * {
+  pointer-events: auto;
 }
 .hud-btn {
   font: inherit;
@@ -192,6 +199,14 @@ body {
   font-size: 19px;
   color: var(--leaf-dark);
 }
+.btn-exit {
+  margin-left: auto;
+  font-size: 14px;
+  padding: 4px 12px;
+  border-radius: 12px;
+  box-shadow: 0 3px 0 #6b4a2a;
+  align-self: center;
+}
 .dlg-role {
   font-size: 13px;
   opacity: 0.7;
@@ -228,7 +243,7 @@ body {
   background: #fff;
   border: 2px solid #e2cfa5;
   border-radius: 16px;
-  padding: 8px 40px 8px 12px;
+  padding: 8px 12px;
   font-size: 18px;
   line-height: 1.4;
   white-space: pre-line;
@@ -256,19 +271,6 @@ body {
 .ln-child .ln-bubble {
   background: #fff1c9;
   border-color: var(--sun);
-}
-.ln-say {
-  position: absolute;
-  right: 6px;
-  top: 6px;
-  border: none;
-  background: transparent;
-  cursor: pointer;
-  font-size: 16px;
-  opacity: 0.55;
-}
-.ln-say:hover {
-  opacity: 1;
 }
 
 .dlg-actions,
@@ -451,4 +453,99 @@ body {
   margin-top: 6px;
   color: var(--leaf-dark);
   font-weight: 700;
+}
+
+/* ---- Route guide chip ---- */
+.hud-guide {
+  max-width: 320px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hud-guide.off {
+  opacity: 0.6;
+}
+
+/* ---- Quest list ---- */
+.quest {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  background: #fff;
+  border: 2px solid #e2cfa5;
+  border-radius: 16px;
+  padding: 10px 14px;
+}
+.quest.done {
+  background: var(--sprout);
+  border-color: #a9e08a;
+}
+.quest.locked {
+  opacity: 0.55;
+}
+.quest-icon {
+  font-size: 30px;
+}
+.quest-name {
+  font-weight: 800;
+  font-size: 17px;
+}
+.quest-desc {
+  font-size: 14px;
+  opacity: 0.8;
+}
+.quest-bar {
+  height: 8px;
+  background: #00000014;
+  border-radius: 6px;
+  margin-top: 6px;
+  overflow: hidden;
+}
+.quest-bar > span {
+  display: block;
+  height: 100%;
+  background: var(--leaf);
+  border-radius: 6px;
+}
+
+/* ---- Sprout's little notes ---- */
+.toast-stack {
+  position: absolute;
+  left: 50%;
+  top: 70px;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: center;
+  pointer-events: none;
+  z-index: 30;
+}
+.toast {
+  background: var(--sprout);
+  border: 3px solid #a9e08a;
+  color: var(--ink);
+  font-weight: 700;
+  font-size: 17px;
+  padding: 10px 16px;
+  border-radius: 16px;
+  box-shadow: 0 6px 18px #0004;
+  max-width: min(560px, 90vw);
+  animation: toast-in 0.35s ease-out;
+}
+.toast.bye {
+  opacity: 0;
+  transition: opacity 0.5s;
+}
+@keyframes toast-in {
+  from {
+    transform: translateY(-12px);
+    opacity: 0;
+  }
+}
+
+/* ---- Quiz answers ---- */
+.quiz-progress {
+  font-size: 13px;
+  opacity: 0.7;
 }

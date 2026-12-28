@@ -6,6 +6,8 @@ import { journal } from "../journal.js";
 export interface DialogueHooks {
   react: (npcId: string, mood: Mood) => void;
   finish: (npcId: string, done: boolean, mood: Mood) => void;
+  /** The child left early with the exit button: nothing is recorded. */
+  leave: (npcId: string) => void;
 }
 
 type Speaker = "narrator" | "npc" | "sprout" | "child";
@@ -26,15 +28,6 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: 
   return e;
 }
 
-function speak(text: string): void {
-  if (!("speechSynthesis" in window)) return;
-  speechSynthesis.cancel();
-  const u = new SpeechSynthesisUtterance(text.replace(/[•“”]/g, ""));
-  u.lang = lang() === "vi" ? "vi-VN" : "en-US";
-  u.rate = 0.95;
-  speechSynthesis.speak(u);
-}
-
 /**
  * One conversation, from first look to the journal page.
  * Every step is a render function so a language switch can redraw it in place.
@@ -53,6 +46,8 @@ export class Dialogue {
   private repaired = false;
   private log: Array<{ who: Speaker; text: Text }> = [];
   private timers: number[] = [];
+  /** Exit is offered once the child has met this person before. */
+  private canExit = false;
 
   constructor(
     host: HTMLElement,
@@ -73,6 +68,7 @@ export class Dialogue {
     this.whyCardValues = [];
     this.reading = null;
     this.repaired = false;
+    this.canExit = journal.npcState(scenario.npc.id) !== "new";
     this.root.classList.remove("hidden");
     this.stepIntro();
   }
@@ -80,7 +76,6 @@ export class Dialogue {
   private close(): void {
     for (const id of this.timers) clearTimeout(id);
     this.timers = [];
-    if ("speechSynthesis" in window) speechSynthesis.cancel();
     this.root.classList.add("hidden");
     this.view = null;
   }
@@ -89,8 +84,7 @@ export class Dialogue {
 
   private frame(lines: Array<{ who: Speaker; text: Text }>, actions: HTMLElement | null): void {
     this.box.replaceChildren();
-    const head = el("div", "dlg-head");
-    head.append(el("span", "dlg-title", `${this.scenario.npc.prop ?? "💬"} ${t(this.scenario.title)}`));
+    const head = this.head(`${this.scenario.npc.prop ?? "💬"} ${t(this.scenario.title)}`);
     head.append(el("span", "dlg-role", t(this.scenario.npc.role)));
     this.box.append(head);
 
@@ -99,6 +93,21 @@ export class Dialogue {
     this.box.append(body);
     if (actions) this.box.append(actions);
     body.scrollTop = body.scrollHeight;
+  }
+
+  private head(title: string): HTMLElement {
+    const head = el("div", "dlg-head");
+    head.append(el("span", "dlg-title", title));
+    if (this.canExit) {
+      head.append(this.button(`🚪 ${t(UI.exit)}`, () => this.leave(), "btn btn-exit"));
+    }
+    return head;
+  }
+
+  private leave(): void {
+    const id = this.scenario.npc.id;
+    this.close();
+    this.hooks.leave(id);
   }
 
   private line(who: Speaker, text: Text): HTMLElement {
@@ -111,10 +120,6 @@ export class Dialogue {
     }
     const p = el("div", "ln-text", t(text));
     bubble.append(p);
-    const say = el("button", "ln-say", "🔊");
-    say.title = "Read aloud";
-    say.onclick = () => speak(t(text));
-    bubble.append(say);
     row.append(avatar, bubble);
     return row;
   }
@@ -148,11 +153,15 @@ export class Dialogue {
 
   private stepIntro(): void {
     const s = this.scenario;
-    const revisit = journal.npcState(s.npc.id) === "needs-repair";
+    const state = journal.npcState(s.npc.id);
+    const greeting: Text | null =
+      state === "needs-repair"
+        ? { vi: `Mình quay lại gặp ${s.npc.name.vi} rồi! Lần này em muốn làm gì?`, en: `We're back with ${s.npc.name.en}! What would you like to do this time?` }
+        : state === "done"
+          ? { vi: `Em đã gặp ${s.npc.name.vi} rồi. Muốn chơi lại thì chọn nhé, còn không thì bấm 🚪 Thoát.`, en: `You've already met ${s.npc.name.en}. Pick again to replay, or press 🚪 Exit.` }
+          : null;
     this.log = [
-      ...(revisit
-        ? [this.sprout({ vi: `Mình quay lại gặp ${s.npc.name.vi} rồi! Lần này em muốn làm gì?`, en: `We're back with ${s.npc.name.en}! What would you like to do this time?` })]
-        : []),
+      ...(greeting ? [this.sprout(greeting)] : []),
       { who: "narrator", text: s.situation },
       { who: "npc", text: s.npcLine },
     ];
@@ -284,9 +293,7 @@ export class Dialogue {
     let shown = 0;
     const render = () => {
       this.box.replaceChildren();
-      const head = el("div", "dlg-head");
-      head.append(el("span", "dlg-title", `🌱 ${t(UI.thinking)}`));
-      this.box.append(head);
+      this.box.append(this.head(`🌱 ${t(UI.thinking)}`));
       const body = el("div", "dlg-body reasoning");
       steps.slice(0, shown).forEach((st, i) => {
         const card = el("div", "rs");

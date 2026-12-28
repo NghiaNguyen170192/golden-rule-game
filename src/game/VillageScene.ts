@@ -1,7 +1,9 @@
 import Phaser from "phaser";
 import { PLAYER_LOOK, SCENARIOS, type Mood, type Scenario } from "../content/scenarios.js";
 import { journal, type NpcState } from "../journal.js";
-import { onLangChange, t } from "../i18n.js";
+import { onLangChange, t, type Text } from "../i18n.js";
+import { KITTEN_TILE, LITTER, quests, totalBlossoms } from "../quests.js";
+import { nextSuggestion, type Goal, type Suggestion } from "../route.js";
 import { Doll, facingToward, queueLook } from "./doll.js";
 
 const TILE = 16;
@@ -18,6 +20,8 @@ const FLOWERS = [6 * 16 + 8, 6 * 16 + 9, 6 * 16 + 10];
 const TALK_DIST = 70;
 const RELEASE_DIST = 120;
 const SPEED = 170;
+const TREE_DIST = 80;
+const GUIDE_KEY = "grv:guide";
 
 interface Rect {
   x: number;
@@ -60,6 +64,12 @@ interface Npc {
 
 export interface SceneHooks {
   onTalk: (scenario: Scenario) => void;
+  /** The child walked up to the Kindness Tree and it has riddles waiting. */
+  onTree: () => void;
+  /** A short note from Sprout. */
+  onToast: (text: Text) => void;
+  /** The suggested next step changed (null: everything is done). */
+  onGuide: (s: Suggestion | null) => void;
 }
 
 function mulberry32(seed: number): () => number {
@@ -89,6 +99,19 @@ export class VillageScene extends Phaser.Scene {
   private blossomLayer!: Phaser.GameObjects.Container;
   private blossomCount = 0;
   private houseLabels: Array<{ text: Phaser.GameObjects.Text; def: HouseDef }> = [];
+  private treeArmed = true;
+  private kitten: Phaser.GameObjects.Container | null = null;
+  private kittenBush: Phaser.GameObjects.Image | null = null;
+  private meowAt = 0;
+  private litter = new Map<string, Phaser.GameObjects.Text>();
+  private walkable: boolean[][] = [];
+  private guideOn = (typeof localStorage === "undefined" ? null : localStorage.getItem(GUIDE_KEY)) !== "off";
+  private guideLayer!: Phaser.GameObjects.Graphics;
+  private guidePointer!: Phaser.GameObjects.Text;
+  private guidePath: Array<{ x: number; y: number }> = [];
+  private guideTarget: { x: number; y: number } | null = null;
+  private guideAt = 0;
+  private guideLabel = "";
 
   constructor() {
     super("village");
@@ -114,6 +137,8 @@ export class VillageScene extends Phaser.Scene {
     this.drawKindnessTree();
     this.scatterNature(rand);
     this.spawnNpcs();
+    this.buildWalkable();
+    this.syncQuests();
 
     const start = this.tileCenter(19, 15);
     this.player = new Doll(this, start.x, start.y, PLAYER_LOOK, 1.6);
@@ -136,8 +161,23 @@ export class VillageScene extends Phaser.Scene {
       this.marker.setPosition(p.worldX, p.worldY).setVisible(true).setAlpha(0.6);
     });
 
-    journal.onChange(() => this.syncBlossoms(true));
-    onLangChange(() => this.relabel());
+    this.guideLayer = this.add.graphics().setDepth(-5);
+    this.guidePointer = this.add.text(0, 0, "⬇️", { fontSize: "26px" }).setOrigin(0.5, 1).setDepth(20001).setVisible(false);
+
+    journal.onChange(() => {
+      this.syncBlossoms(true);
+      this.refreshGuide(true);
+    });
+    quests.onChange(() => {
+      this.syncBlossoms(true);
+      this.syncQuests();
+      this.refreshGuide(true);
+    });
+    onLangChange(() => {
+      this.relabel();
+      this.refreshGuide(true);
+    });
+    this.refreshGuide(true);
   }
 
   // ---- Public API used by the dialogue -----------------------------------
@@ -177,6 +217,27 @@ export class VillageScene extends Phaser.Scene {
     if (npc) npc.armed = false;
   }
 
+  /** Called when the riddles close: the tree waits until the child walks away. */
+  releaseTree(): void {
+    this.treeArmed = false;
+  }
+
+  /** Put the NPC's face back to how it was before the conversation. */
+  restoreMood(npcId: string): void {
+    const npc = this.npcs.find((n) => n.scenario.npc.id === npcId);
+    if (npc) npc.emote.setText(MOOD_EMOJI[journal.npcMood(npcId) ?? npc.scenario.npc.startMood]);
+  }
+
+  setGuide(on: boolean): void {
+    this.guideOn = on;
+    if (typeof localStorage !== "undefined") localStorage.setItem(GUIDE_KEY, on ? "on" : "off");
+    this.refreshGuide(true);
+  }
+
+  guideEnabled(): boolean {
+    return this.guideOn;
+  }
+
   /** Player and NPC turn to face each other. */
   faceEachOther(npcId: string): void {
     const npc = this.npcs.find((n) => n.scenario.npc.id === npcId);
@@ -211,6 +272,11 @@ export class VillageScene extends Phaser.Scene {
 
       const d = Phaser.Math.Distance.Between(this.player.x, this.player.y, npc.doll.x, npc.doll.y);
       if (!npc.armed && d > RELEASE_DIST) npc.armed = true;
+      if (!this.locked && npc.armed && d < TALK_DIST && npc.scenario.npc.id === "grandma" && quests.kitten() === "carrying") {
+        npc.armed = false;
+        this.deliverKitten(npc);
+        continue;
+      }
       if (!this.locked && npc.armed && d < TALK_DIST) {
         npc.armed = false;
         this.setLocked(true);
@@ -219,6 +285,12 @@ export class VillageScene extends Phaser.Scene {
       }
     }
     if (this.marker.visible) this.marker.setAlpha(Math.max(0, this.marker.alpha - dt * 0.6));
+
+    this.updateTree();
+    this.updateKitten(dt);
+    this.updateLitter();
+    if (this.time.now - this.guideAt > 300) this.refreshGuide(false);
+    this.drawGuide();
   }
 
   private movePlayer(dt: number): void {
@@ -293,6 +365,255 @@ export class VillageScene extends Phaser.Scene {
     npc.doll.setFacing(npc.wanderDir > 0 ? 2 : 1);
   }
 
+  // ---- Mini-games -----------------------------------------------------------
+
+  private treeSpot(): { x: number; y: number } {
+    const p = this.tileCenter(TREE_TILE.x, TREE_TILE.y);
+    return { x: p.x, y: p.y + 40 };
+  }
+
+  private updateTree(): void {
+    const spot = this.treeSpot();
+    const d = Phaser.Math.Distance.Between(this.player.x, this.player.y, spot.x, spot.y);
+    if (!this.treeArmed && d > RELEASE_DIST) this.treeArmed = true;
+    if (!this.locked && this.treeArmed && d < TREE_DIST && quests.quizWaiting().length) {
+      this.treeArmed = false;
+      this.setLocked(true);
+      this.player.setFacing(facingToward(spot.x - this.player.x, spot.y - 40 - this.player.y));
+      this.hooks.onTree();
+    }
+  }
+
+  /** Make the world match the saved quest state. */
+  private syncQuests(): void {
+    const k = quests.kitten();
+    if (k === "locked") {
+      this.kitten?.destroy();
+      this.kittenBush?.destroy();
+      this.kitten = null;
+      this.kittenBush = null;
+    } else if (!this.kitten) {
+      const hide = this.tileCenter(KITTEN_TILE.x, KITTEN_TILE.y);
+      const cat = this.add.text(0, 0, "🐈", { fontSize: "28px" }).setOrigin(0.5, 0.9);
+      this.kitten = this.add.container(hide.x, hide.y, [cat]).setDepth(hide.y);
+      if (k === "open") {
+        this.kittenBush = this.add.image(hide.x + 4, hide.y + 6, "props", 2).setOrigin(0.5, 0.85).setScale(1.7).setDepth(hide.y + 5);
+      } else if (k === "carrying") {
+        this.kitten.setPosition(this.player?.x ?? hide.x, this.player?.y ?? hide.y);
+      }
+    }
+    if (k === "done" && this.kitten) {
+      const grandma = this.npcs.find((n) => n.scenario.npc.id === "grandma");
+      if (grandma) this.kitten.setPosition(grandma.doll.x + 34, grandma.doll.y + 4).setDepth(grandma.doll.y + 4);
+    }
+
+    const open = quests.litterOpen();
+    const picked = new Set(quests.litterPicked());
+    for (const item of LITTER) {
+      const have = this.litter.get(item.id);
+      if (open && !picked.has(item.id) && !have) {
+        const p = this.tileCenter(item.tile.x, item.tile.y);
+        const text = this.add.text(p.x, p.y, item.emoji, { fontSize: "22px" }).setOrigin(0.5).setDepth(p.y);
+        this.tweens.add({ targets: text, angle: { from: -8, to: 8 }, duration: 900, yoyo: true, repeat: -1 });
+        this.litter.set(item.id, text);
+      } else if (have && (picked.has(item.id) || !open)) {
+        have.destroy();
+        this.litter.delete(item.id);
+      }
+    }
+  }
+
+  private updateKitten(dt: number): void {
+    const k = quests.kitten();
+    if (!this.kitten || k === "locked" || k === "done") return;
+    const d = Phaser.Math.Distance.Between(this.player.x, this.player.y, this.kitten.x, this.kitten.y);
+    if (k === "open") {
+      // A little "meow" when the child is getting close, so it is a search, not a maze.
+      if (d < 320 && this.time.now > this.meowAt) {
+        this.meowAt = this.time.now + 2200;
+        const meow = this.add
+          .text(this.kitten.x + 10, this.kitten.y - 40, t({ vi: "meo~", en: "meow~" }), {
+            fontFamily: "Nunito, Arial",
+            fontSize: "15px",
+            color: "#3a2a1a",
+            backgroundColor: "#ffffffcc",
+            padding: { x: 6, y: 2 },
+          })
+          .setOrigin(0.5)
+          .setDepth(20000);
+        this.tweens.add({ targets: meow, y: meow.y - 24, alpha: 0, duration: 1600, onComplete: () => meow.destroy() });
+      }
+      if (!this.locked && d < 56) {
+        quests.setKitten("carrying");
+        this.kittenBush?.destroy();
+        this.kittenBush = null;
+        this.hearts(this.kitten.x, this.kitten.y - 40);
+        this.hooks.onToast({
+          vi: "🐈 Tìm thấy Mướp rồi! Mướp sẽ đi theo em. Mình đưa Mướp về cho bà Năm nhé.",
+          en: "🐈 You found Mướp! Mướp will follow you. Let's take her back to Grandma Năm.",
+        });
+      }
+      return;
+    }
+    // Carrying: trot along behind the child.
+    const tx = this.player.x - 36;
+    const ty = this.player.y + 6;
+    this.kitten.x += (tx - this.kitten.x) * Math.min(1, dt * 3);
+    this.kitten.y += (ty - this.kitten.y) * Math.min(1, dt * 3);
+    this.kitten.setDepth(this.kitten.y);
+  }
+
+  private deliverKitten(npc: Npc): void {
+    quests.setKitten("done");
+    this.faceEachOther(npc.scenario.npc.id);
+    this.react(npc.scenario.npc.id, "happy");
+    this.hooks.onToast({
+      vi: "👵 Bà Năm: “Ôi Mướp đây rồi! Cảm ơn cháu đã chịu khó đi tìm. Cháu ngoan quá!” 🌼",
+      en: "👵 Grandma Năm: “Oh, there's Mướp! Thank you for looking so hard. What a kind child!” 🌼",
+    });
+  }
+
+  private updateLitter(): void {
+    if (this.locked) return;
+    for (const [id, text] of this.litter) {
+      if (Phaser.Math.Distance.Between(this.player.x, this.player.y, text.x, text.y) > 40) continue;
+      this.litter.delete(id);
+      this.tweens.killTweensOf(text);
+      this.tweens.add({ targets: text, y: text.y - 40, alpha: 0, scale: 0.4, duration: 450, onComplete: () => text.destroy() });
+      quests.pickLitter(id);
+      const n = quests.litterPicked().length;
+      this.hooks.onToast(
+        quests.litterDone()
+          ? { vi: "🧹 Xóm sạch đẹp rồi! Bác Ba và mọi người cảm ơn em. Giữ gìn nơi mình sống là việc của cả nhà. 🌼", en: "🧹 The village is clean! Uncle Ba and everyone say thank you. Looking after where we live is everyone's job. 🌼" }
+          : { vi: `🧹 Nhặt được ${n}/${LITTER.length}. Cố lên!`, en: `🧹 Picked up ${n}/${LITTER.length}. Keep going!` },
+      );
+    }
+  }
+
+  // ---- Suggested route ------------------------------------------------------
+
+  private buildWalkable(): void {
+    this.walkable = [];
+    for (let r = 0; r < MAP_ROWS; r++) {
+      const row: boolean[] = [];
+      for (let c = 0; c < MAP_COLS; c++) {
+        const p = this.tileCenter(c, r);
+        row.push(!this.blocked(p.x, p.y));
+      }
+      this.walkable.push(row);
+    }
+  }
+
+  private goalPos(goal: Goal): { x: number; y: number } | null {
+    const npcPos = (id: string) => {
+      const npc = this.npcs.find((n) => n.scenario.npc.id === id);
+      return npc ? { x: npc.doll.x, y: npc.doll.y } : null;
+    };
+    switch (goal.kind) {
+      case "npc":
+        return npcPos(goal.id);
+      case "grandma-kitten":
+        return npcPos("grandma");
+      case "tree":
+        return this.treeSpot();
+      case "kitten":
+        return this.kitten ? { x: this.kitten.x, y: this.kitten.y } : null;
+      case "litter": {
+        let best: { x: number; y: number } | null = null;
+        let bestD = Infinity;
+        for (const text of this.litter.values()) {
+          const d = Phaser.Math.Distance.Between(this.player.x, this.player.y, text.x, text.y);
+          if (d < bestD) {
+            bestD = d;
+            best = { x: text.x, y: text.y };
+          }
+        }
+        return best;
+      }
+    }
+  }
+
+  /**
+   * Cheapest walk over walkable tiles, from the player to the goal. Dirt paths cost less
+   * than grass, so the suggested route follows the village roads like a real walk would.
+   */
+  private findPath(from: { x: number; y: number }, to: { x: number; y: number }): Array<{ x: number; y: number }> {
+    const clampC = (v: number) => Phaser.Math.Clamp(Math.floor(v / T), 0, MAP_COLS - 1);
+    const clampR = (v: number) => Phaser.Math.Clamp(Math.floor(v / T), 0, MAP_ROWS - 1);
+    const sc = clampC(from.x);
+    const sr = clampR(from.y);
+    const gc = clampC(to.x);
+    const gr = clampR(to.y);
+    const n = MAP_COLS * MAP_ROWS;
+    const dist = new Int32Array(n).fill(0x7fffffff);
+    const prev = new Int32Array(n).fill(-1);
+    const start = sr * MAP_COLS + sc;
+    dist[start] = 0;
+    // Dial's algorithm: step costs are small integers, so a bucket queue is enough.
+    const buckets: number[][] = [[start]];
+    let end = -1;
+    for (let d = 0; d < buckets.length && end < 0; d++) {
+      const bucket = buckets[d];
+      if (!bucket) continue;
+      for (const cur of bucket) {
+        if (dist[cur] !== d) continue;
+        const c = cur % MAP_COLS;
+        const r = (cur - c) / MAP_COLS;
+        if (Math.abs(c - gc) <= 1 && Math.abs(r - gr) <= 1) {
+          end = cur;
+          break;
+        }
+        for (const [dc, dr] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+          const nc = c + dc;
+          const nr = r + dr;
+          if (nc < 0 || nr < 0 || nc >= MAP_COLS || nr >= MAP_ROWS || !this.walkable[nr]![nc]) continue;
+          const ni = nr * MAP_COLS + nc;
+          const nd = d + (this.path.has(`${nc},${nr}`) ? 1 : 3);
+          if (nd >= dist[ni]!) continue;
+          dist[ni] = nd;
+          prev[ni] = cur;
+          (buckets[nd] ??= []).push(ni);
+        }
+      }
+    }
+    if (end < 0) return [];
+    const out: Array<{ x: number; y: number }> = [];
+    for (let i = end; i !== start; i = prev[i]!) out.push(this.tileCenter(i % MAP_COLS, Math.floor(i / MAP_COLS)));
+    return out.reverse();
+  }
+
+  private refreshGuide(announce: boolean): void {
+    if (!this.player) return;
+    this.guideAt = this.time.now;
+    const s = nextSuggestion();
+    const label = s ? t(s.label) : "";
+    if (announce || label !== this.guideLabel) {
+      this.guideLabel = label;
+      this.hooks.onGuide(s);
+    }
+    const pos = s && this.guideOn ? this.goalPos(s.goal) : null;
+    this.guideTarget = pos;
+    this.guidePath = pos ? this.findPath(this.player, pos) : [];
+  }
+
+  private drawGuide(): void {
+    const g = this.guideLayer;
+    g.clear();
+    const show = !this.locked && this.guideTarget !== null;
+    this.guidePointer.setVisible(show);
+    if (!show) return;
+    const now = this.time.now;
+    this.guidePath.forEach((p, i) => {
+      if (i === 0) return;
+      const pulse = (Math.sin(now / 180 - i * 0.7) + 1) / 2;
+      g.fillStyle(0x3a2a1a, 0.35).fillCircle(p.x, p.y + 2, 8);
+      g.fillStyle(0xffffff, 0.9).fillCircle(p.x, p.y, 7 + pulse * 1.5);
+      g.fillStyle(0xffc93c, 0.75 + pulse * 0.25).fillCircle(p.x, p.y, 5 + pulse * 1.5);
+    });
+    const target = this.guideTarget!;
+    this.guidePointer.setPosition(target.x, target.y - 118 + Math.sin(now / 220) * 6);
+  }
+
   // ---- World building -------------------------------------------------------
 
   private tileCenter(col: number, row: number): { x: number; y: number } {
@@ -307,7 +628,8 @@ export class VillageScene extends Phaser.Scene {
     add(18, 2, 19, 24); // north–south road
     add(5, 8, 5, 12); // home door
     add(27, 8, 27, 12); // grandma door
-    add(28, 15, 28, 20); // Uncle Ba door → main road (under the house roof is hidden by the house)
+    add(28, 19, 28, 20); // Uncle Ba's front door
+    add(20, 20, 28, 20); // lane from the north–south road to Uncle Ba's door
     add(6, 15, 7, 21); // path to the meadow
     add(8, 20, 17, 21); // meadow lane
   }
@@ -403,7 +725,7 @@ export class VillageScene extends Phaser.Scene {
   }
 
   private syncBlossoms(animate: boolean): void {
-    const want = journal.blossoms();
+    const want = totalBlossoms();
     if (want < this.blossomCount) {
       this.blossomLayer.removeAll(true);
       this.blossomCount = 0;
@@ -431,6 +753,7 @@ export class VillageScene extends Phaser.Scene {
       for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) if (this.path.has(`${c + dc},${r + dr}`)) return true;
       for (const h of HOUSES) if (c >= h.col - 1 && c <= h.col + h.w && r >= h.row - 2 && r <= h.row + h.h + 1) return true;
       if (Math.abs(c - TREE_TILE.x) < 3 && Math.abs(r - TREE_TILE.y) < 4) return true;
+      if (Math.abs(c - KITTEN_TILE.x) <= 2 && Math.abs(r - KITTEN_TILE.y) <= 2) return true;
       for (const s of SCENARIOS) {
         const range = s.npc.wander ?? 0;
         if (Math.abs(c - s.npc.tile.x) <= 2 + range && Math.abs(r - s.npc.tile.y) <= 2) return true;
