@@ -41,6 +41,15 @@ export const QUIZ: QuizQuestion[] = [
         },
       },
       {
+        emoji: "👋",
+        label: { vi: "Mỉm cười, nhìn cô chú và chào thật rõ", en: "Smile, look at them and say hello clearly" },
+        good: true,
+        reply: {
+          vi: "Ấm áp lắm! Nhìn vào mắt và mỉm cười cũng là một cách chào lễ phép.",
+          en: "So warm! Looking at someone and smiling is a polite greeting too.",
+        },
+      },
+      {
         emoji: "🏃",
         label: { vi: "Chạy thẳng vào tìm bạn", en: "Run straight in to find my friend" },
         good: false,
@@ -75,6 +84,15 @@ export const QUIZ: QuizQuestion[] = [
         reply: {
           vi: "Tuyệt! Trả lời và đến ngay cho bố biết em đang lắng nghe. Cả nhà được ăn cơm nóng cùng nhau.",
           en: "Great! Answering and coming right away shows Dad you're listening. The family eats a warm meal together.",
+        },
+      },
+      {
+        emoji: "🗨️",
+        label: { vi: "“Dạ, con ra ngay ạ! Con cất đồ một chút thôi”", en: "“Coming, Dad! I just need a moment to tidy up”" },
+        good: true,
+        reply: {
+          vi: "Hay đấy! Em trả lời ngay nên bố biết em đã nghe và sắp ra.",
+          en: "Nice! You answered right away, so Dad knows you heard and are on your way.",
         },
       },
       {
@@ -115,6 +133,15 @@ export const QUIZ: QuizQuestion[] = [
         },
       },
       {
+        emoji: "🍽️",
+        label: { vi: "Chia đều ra đĩa cho từng người", en: "Put some on a plate for each person" },
+        good: true,
+        reply: {
+          vi: "Công bằng ghê! Ai cũng có phần thì cả nhà cùng vui.",
+          en: "How fair! When everyone gets some, the whole family is happy.",
+        },
+      },
+      {
         emoji: "🤲",
         label: { vi: "Lấy miếng to nhất cho mình", en: "Take the biggest piece for myself" },
         good: false,
@@ -149,6 +176,15 @@ export const QUIZ: QuizQuestion[] = [
         reply: {
           vi: "Chu đáo quá! Giống như với bác Ba, em nghĩ đến giấc ngủ của người khác. Lát nữa em vẫn chơi xe được mà.",
           en: "So thoughtful! Just like with Uncle Ba, you thought about someone else's sleep. You can play with the car later.",
+        },
+      },
+      {
+        emoji: "🌳",
+        label: { vi: "Mang xe ra sân xa để chơi", en: "Take the car outside, far away" },
+        good: true,
+        reply: {
+          vi: "Hay quá! Em vẫn được chơi mà em bé vẫn ngủ ngon.",
+          en: "Great thinking! You still get to play and the baby keeps sleeping.",
         },
       },
       {
@@ -189,6 +225,15 @@ export const QUIZ: QuizQuestion[] = [
         },
       },
       {
+        emoji: "💌",
+        label: { vi: "Viết lời xin lỗi và đưa sách cho bạn", en: "Write a sorry note and give the book back" },
+        good: true,
+        reply: {
+          vi: "Chân thành lắm! Nói ra bằng chữ cũng là nói thật.",
+          en: "So sincere! Telling the truth in writing counts too.",
+        },
+      },
+      {
         emoji: "🎒",
         label: { vi: "Giấu quyển sách vào cặp", en: "Hide the book in my bag" },
         good: false,
@@ -226,6 +271,15 @@ export const QUIZ: QuizQuestion[] = [
         },
       },
       {
+        emoji: "🗣️",
+        label: { vi: "Hỏi: “Cậu có cần tớ giúp không?”", en: "Ask: “Do you need any help?”" },
+        good: true,
+        reply: {
+          vi: "Tinh tế quá! Hỏi trước giúp bạn được chọn điều bạn cần.",
+          en: "How thoughtful! Asking first lets your friend choose what they need.",
+        },
+      },
+      {
         emoji: "😆",
         label: { vi: "Cười thật to", en: "Laugh out loud" },
         good: false,
@@ -260,6 +314,15 @@ export const QUIZ: QuizQuestion[] = [
         reply: {
           vi: "Đúng vậy! Giống như chiếc diều của Minh: hỏi trước thì bạn vui, lần sau bạn còn cho mượn nữa.",
           en: "That's it! Just like Minh's kite: asking first makes your friend happy, and they'll lend it again.",
+        },
+      },
+      {
+        emoji: "🤝",
+        label: { vi: "Rủ bạn cùng dùng chung, thay phiên nhau", en: "Suggest sharing it and taking turns" },
+        good: true,
+        reply: {
+          vi: "Vui đấy! Thay phiên thì cả hai cùng được dùng.",
+          en: "Fun! When you take turns, you both get to use it.",
         },
       },
       {

@@ -1,0 +1,21 @@
+name = "golden-rule-mam"
+main = "worker.ts"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+# Nothing a child writes should end up in request logs.
+[observability]
+enabled = false
+
+[vars]
+ALLOWED_ORIGINS = "https://nghianguyen170192.github.io"
+OPENAI_MODEL = "gpt-6.1-terra"
+OPENAI_EFFORT = "none"
+
+# A whole class can share one school IP address, so the limit is generous.
+[[ratelimits]]
+name = "LIMITER"
+namespace_id = "1701"
+[ratelimits.simple]
+limit = 120
+period = 60

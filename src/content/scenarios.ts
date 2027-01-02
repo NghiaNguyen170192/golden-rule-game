@@ -1,7 +1,7 @@
 import type { Text } from "../i18n.js";
 
-/** Ethical, half-way (kind intent but missing something), or unethical. */
-export type Kind = "ethical" | "partial" | "unethical";
+/** Ethical, half-way (kind intent but missing something), unethical, or a new idea nobody has judged. */
+export type Kind = "ethical" | "partial" | "unethical" | "open";
 export type Mood = "happy" | "neutral" | "sad" | "surprised" | "sleepy";
 export type Value = "empathy" | "respect" | "honesty" | "fairness" | "responsibility" | "care";
 
@@ -146,7 +146,7 @@ export const SCENARIOS: Scenario[] = [
         emoji: "🙈",
         label: { vi: "Lờ đi, đi thẳng qua", en: "Ignore him and walk past" },
         kind: "unethical",
-        keywords: ["lo di", "lo ong", "ke", "bo qua", "di qua", "di thang", "khong chao", "im lang", "ignore", "walk past", "dont greet", "don't greet", "pretend"],
+        keywords: ["lo di", "lo ong", "=ke", "ke ong", "ke di", "bo qua", "di qua", "di thang", "khong chao", "im lang", "ignore", "walk past", "dont greet", "don't greet", "pretend"],
         reaction: { vi: "Nụ cười của ông Tư tắt dần. Ông nhìn xuống đất, lặng lẽ.", en: "Grandpa Tư's smile fades. He looks down quietly." },
         mood: "sad",
         feel: {
@@ -235,7 +235,7 @@ export const SCENARIOS: Scenario[] = [
         emoji: "🏃",
         label: { vi: "“Dạ, con đến ngay!” rồi chạy lại giúp mẹ", en: "“Coming, Mum!” and run to help" },
         kind: "ethical",
-        keywords: ["da", "den ngay", "giup me", "chay lai", "vang", "coming", "help mum", "help mom", "help her", "yes mum"],
+        keywords: ["=da", "da me", "da con", "da vang", "den ngay", "giup me", "chay lai", "vang", "coming", "help mum", "help mom", "help her", "yes mum"],
         reaction: { vi: "Mẹ thở phào, xoa đầu em: “Cảm ơn con, có con mẹ đỡ mệt hẳn!”", en: "Mum smiles and pats your head: “Thank you, that makes it so much easier!”" },
         mood: "happy",
         feel: { vi: "Mẹ thấy nhẹ nhõm và được con yêu thương.", en: "Mum feels relieved and loved." },
@@ -430,7 +430,7 @@ export const SCENARIOS: Scenario[] = [
         emoji: "🥁",
         label: { vi: "Kệ bác, gõ tiếp thật to vì vui", en: "Ignore him and keep drumming loudly, it's fun" },
         kind: "unethical",
-        keywords: ["go tiep", "to hon", "ke bac", "ke", "van go", "keep drumming", "louder", "keep playing", "dont care", "don't care"],
+        keywords: ["go tiep", "to hon", "ke bac", "=ke", "ke di", "van go", "keep drumming", "louder", "keep playing", "dont care", "don't care"],
         reaction: { vi: "Bác Ba thở dài, đóng sập cửa sổ. Cả buổi chiều bác mệt mỏi.", en: "Uncle Ba sighs and shuts the window. He is tired all afternoon." },
         mood: "sad",
         feel: { vi: "Bác thấy mệt mỏi và hơi bực mình vì không được nghỉ.", en: "Uncle Ba feels exhausted and a bit upset he couldn't rest." },

@@ -30,10 +30,10 @@ beforeEach(() => {
 });
 
 describe("quiz", () => {
-  it("has one riddle per scene, each with exactly one kind answer", () => {
+  it("has one riddle per scene, each with more than one kind answer", () => {
     expect(QUIZ.map((q) => q.scenarioId).sort()).toEqual(SCENARIOS.map((s) => s.id).sort());
     for (const q of QUIZ) {
-      expect(q.options.filter((o) => o.good)).toHaveLength(1);
+      expect(q.options.filter((o) => o.good).length).toBeGreaterThan(1);
       for (const o of q.options) expect(o.reply.vi && o.reply.en).toBeTruthy();
     }
   });

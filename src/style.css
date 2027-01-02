@@ -549,3 +549,120 @@ body {
   font-size: 13px;
   opacity: 0.7;
 }
+
+/* ---- Read aloud, smileys ---- */
+.say {
+  display: inline-block;
+  cursor: pointer;
+  font-size: 20px;
+  line-height: 1;
+  padding: 6px;
+  margin-top: 2px;
+  border-radius: 10px;
+}
+.say:hover {
+  background: #0000000f;
+}
+.card .say {
+  margin-left: auto;
+}
+.smileys {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-right: auto;
+  font-size: 15px;
+}
+.smiley {
+  font-size: 26px;
+  background: none;
+  border: 3px solid transparent;
+  border-radius: 14px;
+  padding: 4px 8px;
+  cursor: pointer;
+}
+.smiley.on {
+  border-color: var(--leaf);
+  background: var(--sprout);
+}
+
+/* ---- Grown-ups ---- */
+.btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.title-card {
+  max-height: 94vh;
+  overflow-y: auto;
+}
+.title-screen {
+  z-index: 40;
+}
+.consent-card p {
+  text-align: left;
+  font-size: 16px;
+  margin: 8px 0;
+}
+.consent-check {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  text-align: left;
+  font-weight: 700;
+  margin-top: 10px;
+  cursor: pointer;
+}
+.consent-check input {
+  width: 22px;
+  height: 22px;
+  flex: none;
+}
+.break-actions {
+  justify-content: center;
+  align-items: center;
+}
+.gate-form {
+  display: flex;
+  justify-content: center;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+.gate-input {
+  font: inherit;
+  font-size: 22px;
+  width: 110px;
+  text-align: center;
+  border: 3px solid #c9a66b;
+  border-radius: 14px;
+  padding: 8px;
+}
+.journal-foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.adult-note {
+  background: var(--sprout);
+  border-radius: 14px;
+  padding: 10px 14px;
+  margin: 0 0 10px;
+}
+.adult-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-weight: 800;
+  margin-bottom: 10px;
+}
+.tag-edit {
+  font: inherit;
+  font-size: 14px;
+  font-weight: 700;
+  border: 2px solid var(--leaf);
+  cursor: pointer;
+}
+.tag-edit.off {
+  background: #fff;
+  border-color: #d9c49a;
+  opacity: 0.6;
+}

@@ -1,6 +1,7 @@
 import { onLangChange, t, UI, type Text } from "../i18n.js";
 import { QUIZ, type QuizOption, type QuizQuestion } from "../content/quiz.js";
 import { quests } from "../quests.js";
+import { speech } from "../speech.js";
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag);
@@ -46,6 +47,7 @@ export class Quiz {
 
   private close(): void {
     this.root.classList.add("hidden");
+    speech.stop();
     this.view = null;
     this.onClose();
   }
@@ -79,6 +81,8 @@ export class Quiz {
     }
     this.box.append(body, actions);
     body.scrollTop = body.scrollHeight;
+    const last = lines.filter((l) => l.who === "sprout").map((l) => t(l.text));
+    if (speech.auto()) speech.say(...last);
   }
 
   private bar(cls: string, ...buttons: HTMLElement[]): HTMLElement {
@@ -117,6 +121,12 @@ export class Quiz {
     this.show(render);
   }
 
+  /** Open reasoning: there was another kind way too. */
+  private otherWay(q: QuizQuestion, picked: QuizOption): Text {
+    const other = q.options.find((x) => x.good && x !== picked)!;
+    return { vi: `Còn một cách tốt nữa: ${other.emoji} ${other.label.vi}`, en: `Another kind way: ${other.emoji} ${other.label.en}` };
+  }
+
   private answer(q: QuizQuestion, o: QuizOption): void {
     const picked = { who: "child" as const, text: { vi: `${o.emoji} ${o.label.vi}`, en: `${o.emoji} ${o.label.en}` } };
     if (!o.good) {
@@ -130,6 +140,7 @@ export class Quiz {
     const lines = [
       picked,
       { who: "sprout" as const, text: o.reply },
+      { who: "sprout" as const, text: this.otherWay(q, o) },
       { who: "sprout" as const, text: { vi: "Cây Hiền nở thêm một bông hoa! 🌼", en: "The Kindness Tree grew a new blossom! 🌼" } },
     ];
     this.show(() =>

@@ -1,7 +1,10 @@
 import { lang, onLangChange, t, UI, type Text } from "../i18n.js";
 import type { Choice, Mood, Scenario, Value } from "../content/scenarios.js";
-import { customChoice, FEELINGS, type Reasoner, type WhyReading } from "../ai/reasoner.js";
+import { customChoice, FEELINGS, LOW_CONFIDENCE, needsRepair, type Reasoner, type WhyReading } from "../ai/reasoner.js";
+import { maskPersonal, MAX_INPUT, SAFE_MESSAGE } from "../ai/guardrails.js";
 import { journal } from "../journal.js";
+import { listen, micReady, speech } from "../speech.js";
+import { telemetry } from "../telemetry.js";
 
 export interface DialogueHooks {
   react: (npcId: string, mood: Mood) => void;
@@ -41,7 +44,12 @@ export class Dialogue {
   private view: (() => void) | null = null;
   private order: Choice[] = [];
   private why = "";
-  private whyCardValues: Value[] = [];
+  /** The child's own idea, already masked; empty when a card was picked. */
+  private idea = "";
+  private followedUp = false;
+  /** Goes up whenever a conversation opens or closes, so late replies are dropped. */
+  private session = 0;
+  private spoken = "";
   private reading: WhyReading | null = null;
   private repaired = false;
   private log: Array<{ who: Speaker; text: Text }> = [];
@@ -65,9 +73,13 @@ export class Dialogue {
     this.hooks = hooks;
     this.order = shuffle(scenario.choices);
     this.why = "";
-    this.whyCardValues = [];
+    this.idea = "";
+    this.followedUp = false;
+    this.session++;
+    this.spoken = "";
     this.reading = null;
     this.repaired = false;
+    telemetry.start(scenario.id);
     this.canExit = journal.npcState(scenario.npc.id) !== "new";
     this.root.classList.remove("hidden");
     this.stepIntro();
@@ -76,6 +88,8 @@ export class Dialogue {
   private close(): void {
     for (const id of this.timers) clearTimeout(id);
     this.timers = [];
+    this.session++;
+    speech.stop();
     this.root.classList.add("hidden");
     this.view = null;
   }
@@ -93,6 +107,84 @@ export class Dialogue {
     this.box.append(body);
     if (actions) this.box.append(actions);
     body.scrollTop = body.scrollHeight;
+    this.readNew(lines.filter((l) => l.who !== "child").map((l) => t(l.text)));
+  }
+
+  /** Read out only what was not on screen a moment ago. */
+  private readNew(texts: string[]): void {
+    const before = this.spoken;
+    this.spoken = texts.join("\n");
+    if (speech.auto()) {
+      const fresh = texts.filter((x) => !before.includes(x));
+      if (fresh.length) speech.say(...fresh);
+    }
+  }
+
+  private speaker(text: () => string): HTMLElement {
+    const b = el("span", "say", "🔊");
+    b.setAttribute("role", "button");
+    b.setAttribute("aria-label", t(UI.readAloud));
+    b.onclick = (ev) => {
+      ev.stopPropagation();
+      speech.say(text());
+    };
+    return b;
+  }
+
+  /** Text box, microphone (with consent) and send. */
+  private inputRow(placeholder: Text, onSend: (text: string) => void, needed: boolean): { row: HTMLElement; input: HTMLTextAreaElement } {
+    const row = el("div", "dlg-input");
+    const input = el("textarea");
+    input.rows = 2;
+    input.maxLength = MAX_INPUT;
+    input.placeholder = t(placeholder);
+    row.append(input);
+    if (micReady()) {
+      let stop: (() => void) | null = null;
+      const mic = this.button(`🎤 ${t(UI.speak)}`, () => {
+        if (stop) return stop();
+        mic.textContent = `👂 ${t(UI.listening)}`;
+        stop = listen(
+          (text) => (input.value = `${input.value} ${text}`.trim().slice(0, MAX_INPUT)),
+          () => {
+            stop = null;
+            mic.textContent = `🎤 ${t(UI.speak)}`;
+          },
+        );
+      });
+      row.append(mic);
+    }
+    row.append(
+      this.button(t(UI.send), () => {
+        const text = input.value.trim();
+        if (!text && needed) return input.focus();
+        onSend(text);
+      }, "btn btn-primary"),
+    );
+    return { row, input };
+  }
+
+  /** Show that Sprout is thinking, then continue unless the child has left. */
+  private async wait<T>(work: Promise<T>): Promise<T | null> {
+    const session = this.session;
+    const view = () => this.frame([...this.log, this.sprout(UI.thinking)], null);
+    // Local answers come back at once; only show this when there is a real wait.
+    const timer = window.setTimeout(() => this.show(view), 120);
+    const result = await work;
+    clearTimeout(timer);
+    return session === this.session ? result : null;
+  }
+
+  /** The child may have told us something serious. Fixed words, nothing saved, no lesson. */
+  private safeHarbour(): void {
+    telemetry.end("left");
+    this.canExit = false;
+    this.show(() =>
+      this.frame(
+        SAFE_MESSAGE.map((m) => this.sprout(m)),
+        this.actions(this.button(t(UI.understood), () => this.leave(), "btn btn-primary")),
+      ),
+    );
   }
 
   private head(title: string): HTMLElement {
@@ -106,6 +198,7 @@ export class Dialogue {
 
   private leave(): void {
     const id = this.scenario.npc.id;
+    telemetry.end("left");
     this.close();
     this.hooks.leave(id);
   }
@@ -120,6 +213,7 @@ export class Dialogue {
     }
     const p = el("div", "ln-text", t(text));
     bubble.append(p);
+    if (who !== "child" && speech.ready()) bubble.append(this.speaker(() => t(text)));
     row.append(avatar, bubble);
     return row;
   }
@@ -173,6 +267,7 @@ export class Dialogue {
     for (const c of this.order) {
       const card = this.button("", () => this.pick(c), "card");
       card.append(el("span", "card-emoji", c.emoji), el("span", "card-text", t(c.label)));
+      if (speech.ready()) card.append(this.speaker(() => t(c.label)));
       bar.append(card);
     }
     const own = this.button("", () => this.ownIdea(), "card card-own");
@@ -182,25 +277,28 @@ export class Dialogue {
   }
 
   private ownIdea(): void {
-    const s = this.scenario;
     this.show(() => {
-      const bar = el("div", "dlg-input");
-      const input = el("textarea");
-      input.placeholder = t(UI.ownIdeaPlaceholder);
-      input.rows = 2;
-      const send = this.button(t(UI.send), () => {
-        const idea = input.value.trim();
-        if (!idea) return input.focus();
-        const reading = this.reasoner.classifyIdea(s, idea);
-        const picked: Choice = reading.choice
-          ? { ...reading.choice, label: { vi: idea, en: idea } }
-          : customChoice(s, idea);
-        this.pick(picked, idea);
-      }, "btn btn-primary");
-      bar.append(input, send);
-      this.frame(this.log, bar);
+      const { row, input } = this.inputRow(UI.ownIdeaPlaceholder, (text) => void this.sendIdea(text), true);
+      this.frame(this.log, row);
       input.focus();
     });
+  }
+
+  private async sendIdea(raw: string): Promise<void> {
+    const s = this.scenario;
+    const reading = await this.wait(this.reasoner.classifyIdea(s, raw));
+    if (!reading) return;
+    if (reading.status === "distress") return this.safeHarbour();
+    if (reading.status === "off_topic") {
+      const again = this.sprout({
+        vi: "Mầm chưa hiểu lắm. Trong câu chuyện này, em sẽ làm gì?",
+        en: "Sprout didn't quite get that. In this story, what would you do?",
+      });
+      return this.show(() => this.frame([...this.log, again], this.choiceCards()));
+    }
+    const idea = maskPersonal(raw);
+    this.idea = idea;
+    this.pick(reading.choice ? { ...reading.choice, label: { vi: idea, en: idea } } : customChoice(s, idea), idea);
   }
 
   private pick(choice: Choice, ownWords?: string): void {
@@ -211,10 +309,11 @@ export class Dialogue {
       { who: "child", text: childLine },
       { who: "npc", text: choice.reaction },
     ];
-    if (ownWords && choice.id !== "custom") {
+    const known = ownWords ? this.scenario.choices.find((c) => c.id === choice.id) : undefined;
+    if (known) {
       this.log.push(this.sprout({
-        vi: `Mầm hiểu ý em giống như: “${this.scenario.choices.find((c) => c.id === choice.id)?.label.vi ?? ""}”`,
-        en: `Sprout understood your idea as: “${this.scenario.choices.find((c) => c.id === choice.id)?.label.en ?? ""}”`,
+        vi: `Mầm hiểu ý em giống như: “${known.label.vi}”`,
+        en: `Sprout understood your idea as: “${known.label.en}”`,
       }));
     }
     this.show(() => this.frame(this.log, this.next(() => this.stepObserve())));
@@ -233,6 +332,7 @@ export class Dialogue {
   }
 
   private stepObserve(): void {
+    telemetry.stage("observe");
     const s = this.scenario;
     const lines = [...this.log, this.sprout(s.observe)];
     this.show(() =>
@@ -248,6 +348,7 @@ export class Dialogue {
   }
 
   private stepGolden(): void {
+    telemetry.stage("golden");
     const s = this.scenario;
     const lines = [...this.log, this.sprout(s.golden)];
     this.show(() =>
@@ -263,6 +364,7 @@ export class Dialogue {
   }
 
   private stepNorm(): void {
+    telemetry.stage("norm");
     const s = this.scenario;
     const lines = [...this.log, this.sprout(s.norm)];
     this.show(() => {
@@ -278,7 +380,7 @@ export class Dialogue {
                 en: `Yes! “${chip.en}” is a lovely way. There are other good ways too. Let Sprout think it through with you…`,
               }),
             ];
-            this.show(() => this.frame(this.log, this.next(() => this.stepReasoning())));
+            this.show(() => this.frame(this.log, this.next(() => void this.stepReasoning())));
           }, "chip"),
         );
       }
@@ -288,8 +390,10 @@ export class Dialogue {
 
   // ---- Beat 4: open reasoning ----------------------------------------------
 
-  private stepReasoning(): void {
-    const steps = this.reasoner.reasoningChain(this.scenario, this.choice);
+  private async stepReasoning(): Promise<void> {
+    telemetry.stage("reason");
+    const steps = await this.wait(this.reasoner.reasoningChain(this.scenario, this.choice, this.idea));
+    if (!steps) return;
     let shown = 0;
     const render = () => {
       this.box.replaceChildren();
@@ -300,6 +404,7 @@ export class Dialogue {
         card.append(el("div", "rs-icon", st.icon));
         const inner = el("div", "rs-inner");
         inner.append(el("div", "rs-label", `${i + 1}. ${t(st.label)}`), el("div", "rs-text", t(st.text)));
+        if (speech.ready()) inner.append(this.speaker(() => `${t(st.label)}. ${t(st.text)}`));
         card.append(inner);
         body.append(card);
       });
@@ -316,49 +421,84 @@ export class Dialogue {
       if (this.view !== render) return;
       shown++;
       render();
-      if (shown < steps.length) this.timers.push(window.setTimeout(tick, 1400));
+      if (speech.auto()) speech.say(`${t(steps[shown - 1]!.label)}. ${t(steps[shown - 1]!.text)}`);
+      // With read-aloud on, give each line time to be heard.
+      const pause = speech.auto() && speech.ready() ? 1200 + t(steps[shown - 1]!.text).length * 75 : 1400;
+      if (shown < steps.length) this.timers.push(window.setTimeout(tick, pause));
     };
     this.show(render);
     this.timers.push(window.setTimeout(tick, 700));
   }
 
   private stepWhy(): void {
+    telemetry.stage("why");
     const s = this.scenario;
     const ask = this.sprout(UI.whyAsk);
     this.show(() => {
       const wrap = el("div", "dlg-why");
       const cards = el("div", "dlg-chips");
       for (const rc of s.reasonCards) {
-        cards.append(this.button(t(rc.label), () => this.answerWhy(t(rc.label), rc.values), "chip chip-wide"));
+        cards.append(this.button(t(rc.label), () => void this.answerWhy(t(rc.label), rc.values), "chip chip-wide"));
       }
-      const row = el("div", "dlg-input");
-      const input = el("textarea");
-      input.rows = 2;
-      input.placeholder = t(UI.whyPlaceholder);
-      row.append(
-        input,
-        this.button(t(UI.send), () => this.answerWhy(input.value.trim(), []), "btn btn-primary"),
-      );
-      wrap.append(cards, row, this.actions(this.button(t(UI.skip), () => this.answerWhy("", []), "btn")));
+      const { row } = this.inputRow(UI.whyPlaceholder, (text) => void this.answerWhy(text, []), false);
+      wrap.append(cards, row, this.actions(this.button(t(UI.skip), () => void this.answerWhy("", []), "btn")));
       this.frame([ask], wrap);
     });
   }
 
-  private answerWhy(text: string, values: Value[]): void {
-    this.why = text;
-    this.whyCardValues = values;
-    this.reading = this.reasoner.evaluateWhy(text, this.scenario, this.choice, values);
+  private async answerWhy(raw: string, values: Value[]): Promise<void> {
+    const s = this.scenario;
+    // A follow-up adds to what the child already said.
+    const words = this.followedUp && raw ? `${this.why}. ${raw}` : raw || this.why;
+    const reading = await this.wait(this.reasoner.evaluateWhy(words, s, this.choice, values));
+    if (!reading) return;
+    if (reading.status === "distress") return this.safeHarbour();
+    this.why = reading.status === "off_topic" ? "" : maskPersonal(words);
+
+    const unsure = reading.status === "off_topic" || reading.confidence < LOW_CONFIDENCE;
+    if (unsure && !this.followedUp) return this.followUp();
+    this.reading = unsure
+      ? {
+          ...reading,
+          values: [],
+          perspective: false,
+          growth: null,
+          feedback: {
+            vi: `Cảm ơn em đã kể cho Mầm nghe! Em cứ nghĩ thêm về ${s.npc.name.vi} nhé.`,
+            en: `Thank you for telling Sprout! Keep wondering about ${s.npc.name.en}.`,
+          },
+        }
+      : reading;
+
     const lines: Array<{ who: Speaker; text: Text }> = [];
-    if (text) lines.push({ who: "child", text: { vi: text, en: text } });
+    if (this.why) lines.push({ who: "child", text: { vi: this.why, en: this.why } });
     lines.push(this.sprout(this.reading.feedback));
     this.log = lines;
-    const after = () => (this.choice.kind === "ethical" ? this.stepWrap() : this.stepRepair());
+    const after = () => (reading.repairTrigger ? this.stepRepair() : this.stepWrap());
     this.show(() => this.frame(this.log, this.next(after)));
+  }
+
+  /** One gentle question when the answer was unclear, instead of guessing. */
+  private followUp(): void {
+    this.followedUp = true;
+    const name = this.scenario.npc.name;
+    const ask = this.sprout({
+      vi: `Em kể thêm cho Mầm một chút nhé? Lúc đó ${name.vi} thấy thế nào?`,
+      en: `Could you tell Sprout a little more? How did ${name.en} feel then?`,
+    });
+    this.log = [...(this.why ? [{ who: "child" as const, text: { vi: this.why, en: this.why } }] : []), ask];
+    this.show(() => {
+      const { row } = this.inputRow(UI.whyPlaceholder, (text) => void this.answerWhy(text, []), false);
+      const wrap = el("div", "dlg-why");
+      wrap.append(row, this.actions(this.button(t(UI.skip), () => void this.answerWhy("", []), "btn")));
+      this.frame(this.log, wrap);
+    });
   }
 
   // ---- Repair and record ----------------------------------------------------
 
   private stepRepair(): void {
+    telemetry.stage("repair");
     const s = this.scenario;
     const offer = this.sprout({
       vi: `Ai cũng có lúc làm chưa đúng. Sửa sai cũng quý như làm đúng ngay từ đầu. Em có muốn quay lại với ${s.npc.name.vi} không?`,
@@ -385,7 +525,8 @@ export class Dialogue {
 
   private stepWrap(): void {
     const s = this.scenario;
-    const done = this.choice.kind === "ethical" || this.repaired;
+    telemetry.stage("record");
+    const done = !needsRepair(this.choice) || this.repaired;
     const reading = this.reading!;
     journal.add({
       scenarioId: s.id,
@@ -397,6 +538,9 @@ export class Dialogue {
       why: this.why,
       values: reading.values,
       growth: reading.growth,
+      perspective: reading.perspective,
+      confidence: reading.confidence,
+      source: reading.source,
       repaired: this.repaired,
       lesson: s.lesson,
       at: Date.now(),
@@ -414,16 +558,36 @@ export class Dialogue {
         en: `Whenever you're ready, you can go back and see ${s.npc.name.en}.`,
       }));
     }
+    let smile = 0;
     this.show(() =>
       this.frame(
         lines,
         this.actions(
+          this.smileys(() => smile, (n) => (smile = n)),
           this.button(`👋 ${t(UI.goodbye)}`, () => {
+            telemetry.end("done");
             this.close();
             this.hooks.finish(s.npc.id, done, done ? "happy" : this.choice.mood);
           }, "btn btn-primary"),
         ),
       ),
     );
+  }
+
+  /** "How was talking with Sprout?" Optional, for the classroom pilot. */
+  private smileys(get: () => number, set: (n: 1 | 2 | 3) => void): HTMLElement {
+    const bar = el("div", "smileys");
+    bar.append(el("span", "", t({ vi: "Nói chuyện với Mầm thấy sao?", en: "How was talking with Sprout?" })));
+    const faces = ["🙁", "😐", "😀"].map((face, i) => {
+      const n = (i + 1) as 1 | 2 | 3;
+      const b = this.button(face, () => {
+        set(n);
+        telemetry.smile(n);
+        faces.forEach((f, j) => f.classList.toggle("on", j === i));
+      }, `smiley${get() === n ? " on" : ""}`);
+      return b;
+    });
+    bar.append(...faces);
+    return bar;
   }
 }

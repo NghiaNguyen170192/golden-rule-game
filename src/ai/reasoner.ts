@@ -1,29 +1,46 @@
 import type { Text } from "../i18n.js";
 import type { Choice, Kind, Scenario, Value } from "../content/scenarios.js";
+import type { Status } from "./contract.js";
+import { clauses, findPhrase, negatedAt, normalize } from "./text.js";
+
+export { normalize };
 
 /**
- * The companion's brain. Local, deterministic and explainable: every line it says
- * comes from scenario data plus simple rules, so a teacher can read why it said it.
- * An LLM-backed reasoner can implement the same interface later.
+ * The companion's brain. `HybridReasoner` asks the AI proxy about a child's own words;
+ * `LocalReasoner` below is the offline fallback and answers everything else.
  */
 export interface Reasoner {
   /** Read a child's free-text idea and match it to the closest choice, if any. */
-  classifyIdea(scenario: Scenario, text: string): IdeaReading;
+  classifyIdea(scenario: Scenario, text: string): Promise<IdeaReading>;
   /** Reply to a feeling chip in the Socratic step. Never says "wrong". */
   reflectFeeling(step: "observe" | "golden", feeling: Feeling, scenario: Scenario, choice: Choice): Text;
-  /** Open reasoning: the visible chain of thought shown to the child. */
-  reasoningChain(scenario: Scenario, choice: Choice): ReasonStep[];
+  /** Open reasoning: the visible chain of thought shown to the child. `idea` is the child's own words, if any. */
+  reasoningChain(scenario: Scenario, choice: Choice, idea?: string): Promise<ReasonStep[]>;
   /** Look at the child's "why" and name the kind of thinking it shows. */
-  evaluateWhy(text: string, scenario: Scenario, choice: Choice, cardValues?: Value[]): WhyReading;
+  evaluateWhy(text: string, scenario: Scenario, choice: Choice, cardValues?: Value[]): Promise<WhyReading>;
 }
+
+/** A fix is offered after a half-way or unkind action, never after an idea nobody has judged. */
+export function needsRepair(choice: Choice): boolean {
+  return choice.kind === "partial" || choice.kind === "unethical";
+}
+
+/** Rubric: 0 values = seed; 1 = sprout; 2 or more, or 1 with perspective-taking = bloom. */
+export function growthOf(values: readonly Value[], perspective: boolean): Growth {
+  const depth = values.length + (perspective ? 1 : 0);
+  return depth === 0 ? "seed" : depth === 1 ? "sprout" : "bloom";
+}
+
+/** Below this, ask one gentle follow-up instead of guessing a tag. */
+export const LOW_CONFIDENCE = 0.5;
 
 export type Feeling = "happy" | "sad" | "surprised" | "lonely" | "upset" | "unsure";
 
 export interface IdeaReading {
   choice: Choice | null;
-  /** The custom idea, as a synthetic choice, when nothing matched. */
   kind: Kind | "unknown";
   matched: string[];
+  status: Status;
 }
 
 export interface ReasonStep {
@@ -37,8 +54,13 @@ export type Growth = "seed" | "sprout" | "bloom";
 export interface WhyReading {
   values: Value[];
   perspective: boolean;
-  growth: Growth;
+  /** Null when the answer was too unclear to tag. Never shown to the child. */
+  growth: Growth | null;
   feedback: Text;
+  confidence: number;
+  repairTrigger: boolean;
+  status: Status;
+  source: "local" | "ai";
 }
 
 export const FEELINGS: Array<{ id: Feeling; emoji: string; label: Text }> = [
@@ -58,25 +80,6 @@ export const VALUE_NAMES: Record<Value, Text & { emoji: string }> = {
   responsibility: { vi: "trách nhiệm", en: "responsibility", emoji: "🛠️" },
   care: { vi: "quan tâm, giúp đỡ", en: "caring and helping", emoji: "🤲" },
 };
-
-/** Lowercase, strip Vietnamese diacritics, collapse spaces. */
-export function normalize(text: string): string {
-  return text
-    .toLowerCase()
-    .normalize("NFD")
-    .replace(/[̀-ͯ]/g, "")
-    .replace(/đ/g, "d")
-    .replace(/[^a-z0-9' ]+/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
-/** Whole-word (or whole-phrase) search. Returns the index or -1. */
-function findPhrase(haystack: string, phrase: string): number {
-  const padded = ` ${haystack} `;
-  const i = padded.indexOf(` ${phrase} `);
-  return i < 0 ? -1 : i;
-}
 
 const VALUE_WORDS: Record<Value, string[]> = {
   empathy: [
@@ -98,25 +101,39 @@ const PERSPECTIVE_WORDS = [
   "if i", "if i were", "if it was me", "me too", "i would", "i'd", "in their shoes", "how they feel",
 ];
 
-export class LocalReasoner implements Reasoner {
-  classifyIdea(scenario: Scenario, text: string): IdeaReading {
-    let rest = normalize(text);
-    if (!rest) return { choice: null, kind: "unknown", matched: [] };
+/** Reasons about oneself only. A clear answer (seed), not an unclear one. */
+const SELF_WORDS = ["thich", "muon", "choi tiep", "met", "luoi", "doi bung", "ngon", "want", "wanted", "like", "fun", "tired", "hungry", "yummy", "bored"];
 
+/**
+ * Deterministic and explainable: every line comes from scenario data plus simple rules,
+ * so a teacher can read why Sprout said it.
+ */
+export class LocalReasoner {
+  classifyIdea(scenario: Scenario, text: string): IdeaReading {
     // Longest keyword first, and consume what matched, so "khong chao" beats "chao".
+    // A keyword written "=da" must be the whole clause.
     const pairs = scenario.choices
-      .flatMap((choice) => choice.keywords.map((kw) => ({ kw: normalize(kw), choice })))
+      .flatMap((choice) => choice.keywords.map((raw) => ({ kw: normalize(raw), whole: raw.startsWith("="), choice })))
       .sort((a, b) => b.kw.length - a.kw.length);
 
     const score = new Map<string, number>();
     const matched: string[] = [];
-    for (const { kw, choice } of pairs) {
-      const at = findPhrase(rest, kw);
-      if (at < 0) continue;
-      score.set(choice.id, (score.get(choice.id) ?? 0) + kw.length);
-      matched.push(kw);
-      const padded = ` ${rest} `;
-      rest = (padded.slice(0, at) + " ".repeat(kw.length + 2) + padded.slice(at + kw.length + 2)).trim();
+    let refused = 0;
+    for (const clause of clauses(text)) {
+      let rest = clause;
+      for (const { kw, whole, choice } of pairs) {
+        const at = whole ? (rest === kw ? 0 : -1) : findPhrase(rest, kw);
+        if (at < 0) continue;
+        if (!negatedAt(rest, at)) {
+          score.set(choice.id, (score.get(choice.id) ?? 0) + kw.length);
+          matched.push(kw);
+        } else if (choice.kind === "ethical") {
+          // "I won't help her" is a refusal, not help.
+          refused += kw.length;
+        }
+        const padded = ` ${rest} `;
+        rest = (padded.slice(0, at) + " ".repeat(kw.length + 2) + padded.slice(at + kw.length + 2)).trim();
+      }
     }
 
     let best: Choice | null = null;
@@ -128,7 +145,8 @@ export class LocalReasoner implements Reasoner {
         bestScore = s;
       }
     }
-    return { choice: best, kind: best ? best.kind : "unknown", matched };
+    if (refused && (!best || (best.kind === "ethical" && refused >= bestScore))) best = refusalChoice(scenario, text);
+    return { choice: best, kind: best ? best.kind : "unknown", matched, status: "ok" };
   }
 
   reflectFeeling(step: "observe" | "golden", feeling: Feeling, scenario: Scenario, choice: Choice): Text {
@@ -136,6 +154,12 @@ export class LocalReasoner implements Reasoner {
     const went = choice.kind === "ethical" ? "good" : "hard";
 
     if (step === "observe") {
+      if (choice.kind === "open") {
+        return {
+          vi: `Mầm cũng đang đoán đấy! ${choice.feel.vi}`,
+          en: `Sprout is wondering too! ${choice.feel.en}`,
+        };
+      }
       if (feeling === "unsure") {
         return {
           vi: `Không sao cả. Mình cùng nhìn lại nhé: ${choice.reaction.vi}`,
@@ -220,8 +244,9 @@ export class LocalReasoner implements Reasoner {
     if (perspective) found.add("empathy");
 
     const values = [...found];
-    const depth = values.length + (perspective ? 1 : 0);
-    const growth: Growth = depth === 0 ? "seed" : depth === 1 ? "sprout" : "bloom";
+    const growth = growthOf(values, perspective);
+    const selfReason = SELF_WORDS.some((w) => findPhrase(norm, w) >= 0);
+    const confidence = cardValues.length || !norm ? 1 : values.length ? 0.8 : selfReason ? 0.7 : 0.3;
 
     const named = values.map((v) => `${VALUE_NAMES[v].emoji} ${VALUE_NAMES[v].vi}`).join(", ");
     const namedEn = values.map((v) => `${VALUE_NAMES[v].emoji} ${VALUE_NAMES[v].en}`).join(", ");
@@ -237,18 +262,41 @@ export class LocalReasoner implements Reasoner {
         ? { vi: " Em còn biết đặt mình vào vị trí người khác — đúng là Quy tắc Vàng!", en: " You even put yourself in someone else's shoes — that's the Golden Rule!" }
         : { vi: "", en: "" };
       feedback = {
-        vi: `Mầm thấy trong suy nghĩ của em có: ${named}.${perspectiveNote.vi} ${growth === "bloom" ? "Suy nghĩ của em đã nở hoa! 🌸" : "Một mầm non đang lớn! 🌱"}`,
-        en: `Sprout can see in your thinking: ${namedEn}.${perspectiveNote.en} ${growth === "bloom" ? "Your thinking is in full bloom! 🌸" : "A little sprout is growing! 🌱"}`,
+        vi: `Mầm thấy trong suy nghĩ của em có: ${named}.${perspectiveNote.vi}`,
+        en: `Sprout can see in your thinking: ${namedEn}.${perspectiveNote.en}`,
       };
     }
-    if (choice.kind !== "ethical" && growth !== "seed") {
+    if (needsRepair(choice) && !perspective && growth !== "seed") {
       feedback = {
         vi: `${feedback.vi} Hiểu được điều này là bước đầu để sửa sai rồi đấy.`,
         en: `${feedback.en} Understanding this is the first step to making it right.`,
       };
     }
-    return { values, perspective, growth, feedback };
+    return { values, perspective, growth, feedback, confidence, repairTrigger: needsRepair(choice), status: "ok", source: "local" };
   }
+}
+
+/** "I won't help her": not in the prepared choices, but clearly a no. */
+export function refusalChoice(scenario: Scenario, idea: string): Choice {
+  const npc = scenario.npc.name;
+  return {
+    id: "refuse",
+    emoji: "✏️",
+    label: { vi: idea, en: idea },
+    kind: "unethical",
+    keywords: [],
+    reaction: { vi: `${npc.vi} chờ một lúc, rồi lặng lẽ nhìn xuống.`, en: `${npc.en} waits a little, then quietly looks down.` },
+    mood: "sad",
+    feel: { vi: `${npc.vi} có thể thấy buồn và một mình.`, en: `${npc.en} may feel sad and alone.` },
+    think: {
+      vi: "Mọi người có thể nghĩ em không quan tâm. Có thể thật ra em đang mệt, đang sợ hoặc chưa sẵn sàng.",
+      en: "People may think you don't care. Maybe you were really tired, scared or not ready yet.",
+    },
+    bond: {
+      vi: "Nói ra lý do sẽ giúp mọi người hiểu em hơn. Khi sẵn sàng, em vẫn có thể quay lại.",
+      en: "Saying why helps people understand you. You can still come back when you are ready.",
+    },
+  };
 }
 
 /** Build a choice from a child's free idea that matched nothing, so the loop still runs. */
@@ -258,14 +306,14 @@ export function customChoice(scenario: Scenario, idea: string): Choice {
     id: "custom",
     emoji: "✏️",
     label: { vi: idea, en: idea },
-    kind: "partial",
+    kind: "open",
     keywords: [],
     reaction: { vi: `${npc.vi} chăm chú nhìn em, chờ xem em làm gì.`, en: `${npc.en} watches you, curious about what you'll do.` },
     mood: "neutral",
     feel: { vi: `Mầm chưa chắc ${npc.vi} sẽ thấy thế nào. Mình cùng nghĩ nhé!`, en: `Sprout isn't sure how ${npc.en} will feel. Let's think together!` },
     think: {
-      vi: "Ý tưởng mới rất đáng quý! Hãy tự hỏi: cách này có làm người kia vui và thấy được tôn trọng không?",
-      en: "New ideas are great! Ask yourself: will this make the other person happy and feel respected?",
+      vi: "Chưa ai nghĩ ra cách này đâu! Mọi người sẽ nhìn xem cách của em có làm người kia vui không.",
+      en: "Nobody has thought of this one yet! People will notice whether it makes the other person happy.",
     },
     bond: {
       vi: "Nếu cách của em xuất phát từ sự quan tâm, mọi người sẽ cảm nhận được.",

@@ -1,12 +1,13 @@
 import { lang, onLangChange, setLang, t, UI, type Text } from "../i18n.js";
 import { journal } from "../journal.js";
-import { VALUE_NAMES } from "../ai/reasoner.js";
 import { SCENARIOS } from "../content/scenarios.js";
 import { QUIZ } from "../content/quiz.js";
 import { LITTER, quests, totalBlossoms } from "../quests.js";
 import type { Suggestion } from "../route.js";
-
-const GROWTH_ICON = { seed: "🌰", sprout: "🌱", bloom: "🌸" } as const;
+import { speech } from "../speech.js";
+import { telemetry } from "../telemetry.js";
+import { adultGate } from "./cards.js";
+import { showAdult } from "./adult.js";
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag);
@@ -33,9 +34,10 @@ export function mountHud(host: HTMLElement, opts: HudOptions): HudApi {
   const guideBtn = el("button", "hud-btn hud-guide");
   const questBtn = el("button", "hud-btn");
   const journalBtn = el("button", "hud-btn");
+  const voiceBtn = el("button", "hud-btn");
   const langBtn = el("button", "hud-btn");
   const blossoms = el("div", "hud-blossoms");
-  bar.append(blossoms, guideBtn, questBtn, journalBtn, langBtn);
+  bar.append(blossoms, guideBtn, questBtn, journalBtn, voiceBtn, langBtn);
   host.append(bar);
 
   const panel = el("div", "journal hidden");
@@ -137,6 +139,11 @@ export function mountHud(host: HTMLElement, opts: HudOptions): HudApi {
     sheet.append(list);
     questPanel.append(sheet);
   };
+  voiceBtn.onclick = () => {
+    speech.setAuto(!speech.auto());
+    render();
+    if (speech.auto() && !speech.ready()) toast(UI.noVoice);
+  };
   questBtn.onclick = () => {
     questPanel.classList.remove("hidden");
     renderQuests();
@@ -149,6 +156,10 @@ export function mountHud(host: HTMLElement, opts: HudOptions): HudApi {
     const ql = questList();
     questBtn.textContent = `🎯 ${t(UI.quests)} (${ql.filter((q) => q.n >= q.of).length}/${ql.length})`;
     journalBtn.textContent = `📖 ${t(UI.journal)} (${journal.entries().length})`;
+    voiceBtn.textContent = speech.auto() ? "🔊" : "🔇";
+    voiceBtn.title = t(UI.readAloud);
+    voiceBtn.setAttribute("aria-label", t(UI.readAloud));
+    voiceBtn.setAttribute("aria-pressed", String(speech.auto()));
     langBtn.textContent = lang() === "vi" ? "🇬🇧 English" : "🇻🇳 Tiếng Việt";
     blossoms.textContent = `🌳 ${t(UI.blossoms, { n: String(totalBlossoms()) })}`;
     renderGuide();
@@ -171,15 +182,10 @@ export function mountHud(host: HTMLElement, opts: HudOptions): HudApi {
     if (!entries.length) list.append(el("p", "journal-empty", t(UI.journalEmpty)));
     for (const e of entries) {
       const page = el("div", "page");
-      const title = el("div", "page-title", `${GROWTH_ICON[e.growth]} ${t(e.title)} — ${t(e.npcName)}`);
+      const title = el("div", "page-title", `📄 ${t(e.title)} — ${t(e.npcName)}`);
       page.append(title);
       page.append(el("div", "page-row", `${t(UI.youDid)}: ${e.choiceEmoji} ${t(e.choice)}${e.repaired ? ` → 💪 ${t(UI.repaired)}` : ""}`));
       if (e.why) page.append(el("div", "page-row", `${t(UI.youSaid)}: “${e.why}”`));
-      if (e.values.length) {
-        const tags = el("div", "page-tags");
-        for (const v of e.values) tags.append(el("span", "tag", `${VALUE_NAMES[v].emoji} ${VALUE_NAMES[v][lang()]}`));
-        page.append(tags);
-      }
       page.append(el("div", "page-lesson", `${t(UI.lesson)}: ${t(e.lesson)}`));
       list.append(page);
     }
@@ -190,10 +196,15 @@ export function mountHud(host: HTMLElement, opts: HudOptions): HudApi {
       if (confirm(t(UI.reset) + "?")) {
         journal.reset();
         quests.reset();
+        telemetry.reset();
         location.reload();
       }
     };
-    sheet.append(reset);
+    const adults = el("button", "btn btn-ghost", `👪 ${t(UI.adults)}`);
+    adults.onclick = () => adultGate(host, () => showAdult(host));
+    const foot = el("div", "journal-foot");
+    foot.append(adults, reset);
+    sheet.append(foot);
     panel.append(sheet);
   };
 
@@ -206,19 +217,21 @@ export function mountHud(host: HTMLElement, opts: HudOptions): HudApi {
   };
   langBtn.onclick = () => setLang(lang() === "vi" ? "en" : "vi");
 
+  const toast = (text: Text) => {
+    const note = el("div", "toast", `🌱 ${t(text)}`);
+    toasts.append(note);
+    while (toasts.children.length > 3) toasts.firstElementChild?.remove();
+    window.setTimeout(() => note.classList.add("bye"), 4500);
+    window.setTimeout(() => note.remove(), 5100);
+  };
+
   journal.onChange(render);
   quests.onChange(render);
   onLangChange(render);
   render();
 
   return {
-    toast(text: Text) {
-      const note = el("div", "toast", `🌱 ${t(text)}`);
-      toasts.append(note);
-      while (toasts.children.length > 3) toasts.firstElementChild?.remove();
-      window.setTimeout(() => note.classList.add("bye"), 4500);
-      window.setTimeout(() => note.remove(), 5100);
-    },
+    toast,
     setGuide(s: Suggestion | null) {
       suggestion = s;
       renderGuide();
@@ -235,8 +248,8 @@ export function showTitle(host: HTMLElement, onStart: () => void): void {
       el("h1", "", t(UI.title)),
       el("p", "", t(UI.subtitle)),
       el("p", "title-intro", t({
-        vi: "Mầm là bạn đồng hành của em. Mầm không chấm điểm, không la mắng — Mầm chỉ hỏi và cùng em suy nghĩ.",
-        en: "Sprout is your companion. Sprout never scores or scolds — Sprout just asks questions and thinks with you.",
+        vi: "Mầm là bạn máy tính nhỏ của em, không phải người thật. Mầm không chấm điểm, không la mắng — Mầm chỉ hỏi và cùng em suy nghĩ.",
+        en: "Sprout is your little computer helper, not a real person. Sprout never scores or scolds — Sprout just asks questions and thinks with you.",
       })),
       el("p", "title-controls", `🎮 ${t(UI.controls)}`),
     );

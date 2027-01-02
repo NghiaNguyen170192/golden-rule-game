@@ -94,7 +94,7 @@ Every NPC encounter runs the same five beats:
    - *Observe:* "Did you see Grandpa's face? What happened?"
    - *Golden Rule:* "If you were Grandpa, how would you feel?"
    - *Norm:* "At home, what do we usually do when we meet older people?"
-4. **Reason (Open Reasoning).** Mầm shows its reasoning chain (seen → feel → others may think → relationship → old wisdom → other ways). Then Mầm asks *"Why do you think so?"* and the child picks a reason card or types one. The reasoner reflects back what kind of thinking the child showed (empathy, respect, honesty, fairness, responsibility).
+4. **Reason (Open Reasoning).** Mầm shows its reasoning chain (seen → feel → others may think → relationship → old wisdom → other ways). A new idea that nobody has judged is never sent to repair. Then Mầm asks *"Why do you think so?"* and the child picks a reason card or types one. The reasoner reflects back what kind of thinking the child showed (empathy, respect, honesty, fairness, responsibility).
 5. **Record.** The **Nhật ký Trí Tuệ** (Wisdom Journal) stores what the child did, what they said, and the lesson. The village **Kindness Tree** grows a blossom for every reflection, including reflections on mistakes.
 
 ---
@@ -108,7 +108,9 @@ Every NPC encounter runs the same five beats:
 5. **Name what other people might think, gently.** Children often do not realise that silence or ignoring is read as rudeness. Mầm explains the *misjudgement risk* ("people may think you don't respect them, even if you do").
 6. **Mistakes are learning, not failure.** An unethical choice leads to reflection and a chance to repair, never a penalty, game over or lost progress.
 7. **Short, warm, age-appropriate language.** Short sentences, concrete feelings (happy, sad, surprised, lonely), and emoji faces as visual support for pre-readers.
-8. **Safety.** No personal data is collected. Free-text answers stay on the device. If a real LLM is plugged in later, it must keep these rules through a system prompt, filter output for child safety, and fall back to the local reasoner when offline.
+8. **Safety.** Free-text answers stay on the device unless a parent and the child agree to online AI. Then names, numbers and schools are masked before sending, every AI line is checked before it is shown, and the local reasoner answers if anything fails.
+9. **Signs of harm come first.** If a child seems to describe being hurt, bullied or unsafe, Mầm stops the lesson, shows a fixed message pointing to a trusted adult and the 111 helpline, and neither saves nor sends the words.
+10. **Honest about itself.** Mầm says it is a computer helper, not a person.
 
 ---
 
@@ -120,6 +122,8 @@ Every NPC encounter runs the same five beats:
 | Speed | Whether the child named a feeling of the other person |
 | "Correct first try" | Whether the child repaired after a mistake |
 | | The child's own words, in the Wisdom Journal, for parents and teachers to talk about |
+
+The Seed / Sprout / Bloom tags are hidden from children. Adults can read and correct them; they are never grades.
 
 Signals of growth the reasoner looks for in a child's "why":
 
@@ -159,5 +163,5 @@ Signals of growth the reasoner looks for in a child's "why":
 
 - **Engine:** Phaser 3.90 + TypeScript + Vite (same stack as *3-kingdoms-chibi-td*).
 - **Art:** Mana Seed character base demo (paper-doll body, outfit and hair layers; free for commercial and non-commercial use) and the Gentle Forest tileset by Seliel the Shaper, reused from *3-kingdoms-chibi-td*. Houses are drawn in code.
-- **Reasoner:** `src/ai/reasoner.ts` is a local, deterministic, explainable engine. It classifies a free-text idea into an intent, builds the reasoning chain from the scenario data, and detects which values a child's "why" shows. It sits behind a `Reasoner` interface so an LLM-backed version can replace it later without touching the game.
+- **Reasoner:** `src/ai/reasoner.ts` is a local, deterministic, explainable engine. It classifies a free-text idea into an intent, builds the reasoning chain from the scenario data, and detects which values a child's "why" shows. `src/ai/hybrid.ts` uses an LLM with retrieval for the child's own words, through the proxy in `server/`, and falls back to this engine.
 - **Content is data:** all scenarios live in `src/content/scenarios.ts`. Adding a scenario means adding data, not code.

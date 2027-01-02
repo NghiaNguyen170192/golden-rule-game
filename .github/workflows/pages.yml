@@ -7,15 +7,46 @@ on:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
   group: pages
   cancel-in-progress: true
 
 jobs:
+  # The OpenAI key lives only here and in the proxy. It is never given to the game build.
+  # Runs when the repository variable ENABLE_AI is "true"; otherwise the game stays local-only.
+  ai:
+    if: vars.ENABLE_AI == 'true'
+    runs-on: ubuntu-latest
+    outputs:
+      url: ${{ steps.deploy.outputs.url }}
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - id: deploy
+        name: Deploy the AI proxy
+        run: |
+          set -euo pipefail
+          npx --yes wrangler@4 deploy --config server/wrangler.toml | tee out.txt
+          url=$(grep -oE 'https://[a-z0-9.-]+\.workers\.dev' out.txt | head -1)
+          test -n "$url" || { echo "::error::No workers.dev address in the wrangler output"; exit 1; }
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+      - name: Give the key to the proxy
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "$OPENAI_API_KEY" || { echo "::error::Add the OPENAI_API_KEY repository secret"; exit 1; }
+          printf '%s' "$OPENAI_API_KEY" | npx --yes wrangler@4 secret put OPENAI_API_KEY --config server/wrangler.toml
+
   build:
+    needs: ai
+    if: ${{ !cancelled() && (needs.ai.result == 'success' || needs.ai.result == 'skipped') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -24,14 +55,22 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - run: npm test
       - run: npm run build
+        env:
+          VITE_AI_URL: ${{ needs.ai.outputs.url }}
+          VITE_AI_TIMEOUT_MS: ${{ vars.AI_TIMEOUT_MS }}
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist
 
   deploy:
     needs: build
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
     runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

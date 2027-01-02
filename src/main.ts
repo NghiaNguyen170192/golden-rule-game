@@ -4,17 +4,27 @@ import { VillageScene, type SceneHooks } from "./game/VillageScene.js";
 import { Dialogue } from "./ui/dialogue.js";
 import { Quiz } from "./ui/quiz.js";
 import { mountHud, showTitle } from "./ui/hud.js";
-import { LocalReasoner } from "./ai/reasoner.js";
+import { HybridReasoner } from "./ai/hybrid.js";
+import { AI_URL, consent } from "./consent.js";
+import { showBreak, showConsent } from "./ui/cards.js";
+import { OFFLINE } from "./content/offline.js";
 import { quests } from "./quests.js";
 
 const host = document.getElementById("app")!;
 const scene = new VillageScene();
-const dialogue = new Dialogue(host, new LocalReasoner());
+const dialogue = new Dialogue(
+  host,
+  new HybridReasoner({ url: AI_URL, allowed: consent.ai, timeoutMs: Number(import.meta.env.VITE_AI_TIMEOUT_MS) || 2000 }),
+);
 const quiz = new Quiz(host);
 const hud = mountHud(host, {
   guideEnabled: () => scene.guideEnabled(),
   toggleGuide: (on) => scene.setGuide(on),
 });
+
+/** Stories finished since the page opened. Every second one is a good place to stop. */
+let stories = 0;
+const STORIES_BEFORE_BREAK = 2;
 
 /** Meeting someone can open a mini-game they ask for help with. */
 function unlockQuests(npcId: string): void {
@@ -50,8 +60,9 @@ new Phaser.Game({
             finish: (npcId, done, mood) => {
               scene.setNpcState(npcId, done ? "done" : "needs-repair", mood);
               scene.release(npcId);
-              scene.setLocked(false);
               unlockQuests(npcId);
+              if (++stories % STORIES_BEFORE_BREAK === 0) showBreak(host, OFFLINE[scenario.id]!, () => scene.setLocked(false));
+              else scene.setLocked(false);
             },
             leave: (npcId) => {
               scene.restoreMood(npcId);
@@ -71,7 +82,11 @@ new Phaser.Game({
   },
 });
 
-showTitle(host, () => scene.setLocked(false));
+showTitle(host, () => {
+  const play = () => scene.setLocked(false);
+  if (consent.available() && !consent.decided()) showConsent(host, play);
+  else play();
+});
 
 // Handy for debugging in the browser console.
 (window as unknown as { village?: VillageScene }).village = scene;

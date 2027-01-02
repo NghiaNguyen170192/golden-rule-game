@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { LocalReasoner, normalize } from "../src/ai/reasoner.js";
+import { customChoice, LocalReasoner, LOW_CONFIDENCE, needsRepair, normalize, refusalChoice } from "../src/ai/reasoner.js";
 import { SCENARIOS, scenarioById } from "../src/content/scenarios.js";
 
 const r = new LocalReasoner();
@@ -19,6 +19,26 @@ describe("classifyIdea", () => {
   it("reads ignoring as unethical, even when it contains the word 'chào'", () => {
     expect(r.classifyIdea(grandpa, "không chào, đi thẳng qua").choice?.id).toBe("ignore");
     expect(r.classifyIdea(grandpa, "just ignore him").choice?.id).toBe("ignore");
+  });
+  it.each([
+    ["little-na", "I will not help her", "unethical"],
+    ["little-na", "I won’t help", "unethical"],
+    ["sister-vase", "Em không xin lỗi đâu", "unethical"],
+    ["sister-vase", "em không muốn nhận lỗi", "unethical"],
+    ["little-na", "em không cười, em đỡ bé dậy", "ethical"],
+    ["little-na", "I don't laugh, I help her", "ethical"],
+    ["friend-kite", "không giật, hỏi mượn bạn", "ethical"],
+    ["mum-calls", "Dạ", "ethical"],
+    ["mum-calls", "con đã chơi xong", "unknown"],
+    ["grandpa-greeting", "kể chuyện cho ông nghe", "unknown"],
+    ["grandpa-greeting", "I offer to carry his heavy bag home", "unknown"],
+    ["friend-kite", "I won't grab it", "unknown"],
+  ])("%s: reads '%s' as %s", (id, text, kind) => {
+    expect(r.classifyIdea(scenarioById(id)!, text).kind).toBe(kind);
+  });
+  it("does not ask a child to repair an idea nobody has judged", () => {
+    expect(needsRepair(customChoice(grandpa, "x"))).toBe(false);
+    expect(needsRepair(refusalChoice(grandpa, "x"))).toBe(true);
   });
   it("returns no choice for an unrelated idea", () => {
     expect(r.classifyIdea(grandpa, "xyz").choice).toBeNull();
@@ -50,6 +70,20 @@ describe("evaluateWhy", () => {
     expect(w.values).toContain("empathy");
     expect(w.perspective).toBe(true);
     expect(w.growth).toBe("bloom");
+  });
+  it.each([
+    ["Tại con thích chơi tiếp", "seed"],
+    ["Vì người lớn cần được kính trọng", "sprout"],
+    ["Nếu ai lờ mình, mình cũng buồn như ông", "bloom"],
+  ])("matches the proposal's rubric: %s is %s", (text, growth) => {
+    const w = r.evaluateWhy(text, grandpa, greet);
+    expect(w.growth).toBe(growth);
+    expect(w.confidence).toBeGreaterThanOrEqual(LOW_CONFIDENCE);
+  });
+  it("is unsure about an unclear answer, and never tells the child the level", () => {
+    expect(r.evaluateWhy("vì thế", grandpa, greet).confidence).toBeLessThan(LOW_CONFIDENCE);
+    const w = r.evaluateWhy("Nếu mình là ông mình buồn", grandpa, greet);
+    expect(`${w.feedback.vi} ${w.feedback.en}`).not.toMatch(/nở hoa|mầm non|bloom|sprout is growing/i);
   });
   it("accepts an empty answer gently", () => {
     const w = r.evaluateWhy("", grandpa, greet);

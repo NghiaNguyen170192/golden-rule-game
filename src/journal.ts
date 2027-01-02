@@ -12,7 +12,13 @@ export interface JournalEntry {
   kind: Kind | "unknown";
   why: string;
   values: Value[];
-  growth: Growth;
+  /** Null: too unclear to tag. Tags are for adults only; the child's pages never show them. */
+  growth: Growth | null;
+  perspective?: boolean;
+  confidence?: number;
+  source?: "local" | "ai";
+  /** An adult looked at the tags and changed them. */
+  reviewed?: boolean;
   repaired: boolean;
   lesson: Text;
   at: number;
@@ -53,6 +59,13 @@ export const journal = {
   },
   add(entry: JournalEntry): void {
     data.entries.push(entry);
+    save();
+  },
+  /** An adult overrides the tags on one page. */
+  review(index: number, tags: Pick<JournalEntry, "values" | "perspective" | "growth">): void {
+    const entry = data.entries[index];
+    if (!entry) return;
+    Object.assign(entry, tags, { reviewed: true });
     save();
   },
   /** A blossom per reflection, including reflections on mistakes. */
