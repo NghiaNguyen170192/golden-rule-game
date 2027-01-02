@@ -70,6 +70,7 @@ describe("proxy", () => {
     expect(res.headers.get("access-control-allow-origin")).toBe(ORIGIN);
     expect(prompt()).not.toMatch(/Lộ ngộ trưởng|moet-/);
     expect(prompt()).not.toContain("tên An");
+    expect(prompt()).toContain("cháu ngoan quá");
     expect(sent[0]!.body).toMatchObject({ store: false, text: { format: { type: "json_schema", strict: true } } });
   });
 

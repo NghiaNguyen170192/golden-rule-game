@@ -10,7 +10,7 @@ export interface ReadReply {
   status: Status;
   /** A choice id from the scenario, or "new" for an idea nobody wrote down yet. */
   match: string;
-  /** Only for "new": is it kind, unkind, or something to think about together? */
+  /** Is it kind, unkind, or something to think about together? */
   kind: "ethical" | "unethical" | "open";
   mood: Mood;
   reaction: Text;

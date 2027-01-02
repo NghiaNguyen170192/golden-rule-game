@@ -16,6 +16,9 @@ export interface HybridOptions {
   timeoutMs?: number;
 }
 
+/** Real replies take about 2 to 5 seconds. Past this, something is wrong and the local answer is used. */
+export const AI_TIMEOUT_MS = 10_000;
+
 const isText = (t: unknown): t is Text => !!t && cueProblem(t as Text) === null;
 
 /**
@@ -28,16 +31,25 @@ export class HybridReasoner implements Reasoner {
 
   constructor(private opts: HybridOptions) {}
 
-  private async call<T>(path: string, body: Record<string, string>, timeoutMs = this.opts.timeoutMs ?? 2000): Promise<T | null> {
+  private get timeoutMs(): number {
+    return this.opts.timeoutMs ?? AI_TIMEOUT_MS;
+  }
+
+  private async call<T>(path: string, body: Record<string, string>): Promise<T | null> {
     if (!this.opts.url || !this.opts.allowed()) return null;
     if (typeof navigator !== "undefined" && navigator.onLine === false) return null;
-    try {
-      const res = await fetch(`${this.opts.url.replace(/\/$/, "")}/${path}`, {
+    const signal = AbortSignal.timeout(this.timeoutMs);
+    const send = () =>
+      fetch(`${this.opts.url.replace(/\/$/, "")}/${path}`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(body),
-        signal: AbortSignal.timeout(timeoutMs),
+        signal,
       });
+    try {
+      let res = await send();
+      // A reply that broke an output check is usually fine the second time.
+      if (res.status >= 500) res = await send();
       return res.ok ? ((await res.json()) as T) : null;
     } catch {
       return null;
@@ -54,14 +66,19 @@ export class HybridReasoner implements Reasoner {
     if (ai?.status === "distress" || ai?.status === "off_topic") return { ...none, status: ai.status };
     if (ai?.status === "ok") {
       const known = scenario.choices.find((c) => c.id === ai.match);
-      const choice = known ?? this.newIdea(scenario, text, ai);
+      const choice = known ? this.inOwnWords(known, ai) : this.newIdea(scenario, text, ai);
       if (choice) {
         // Fetch the next step while the child is answering the three questions.
-        if (!known) void this.reasonFor(scenario, text);
+        void this.reasonFor(scenario, text);
         return { choice, kind: choice.kind, matched: [], status: "ok" };
       }
     }
     return this.local.classifyIdea(scenario, text);
+  }
+
+  /** The action is one we know, but the villager answers what the child actually said. */
+  private inOwnWords(known: Choice, ai: ReadReply): Choice {
+    return isText(ai.reaction) && isText(ai.feel) ? { ...known, reaction: ai.reaction, feel: ai.feel } : known;
   }
 
   private newIdea(scenario: Scenario, text: string, ai: ReadReply): Choice | null {
@@ -74,8 +91,10 @@ export class HybridReasoner implements Reasoner {
     const key = `${scenario.id}|${text}`;
     let p = this.reasons.get(key);
     if (!p) {
-      p = this.call<ReasonReply>("reason", { scenarioId: scenario.id, text }, 8000);
+      p = this.call<ReasonReply>("reason", { scenarioId: scenario.id, text });
       this.reasons.set(key, p);
+      // Do not remember a failure: a replay should ask again.
+      void p.then((r) => r || this.reasons.delete(key));
     }
     return p;
   }
@@ -85,9 +104,8 @@ export class HybridReasoner implements Reasoner {
   }
 
   async reasoningChain(scenario: Scenario, choice: Choice, idea?: string): Promise<ReasonStep[]> {
-    if (idea && choice.id === "custom") {
-      const wait = new Promise<null>((done) => setTimeout(() => done(null), this.opts.timeoutMs ?? 2000));
-      const ai = await Promise.race([this.reasonFor(scenario, idea), wait]);
+    if (idea) {
+      const ai = await this.reasonFor(scenario, idea);
       if (ai?.status === "ok" && isText(ai.think) && isText(ai.bond) && ai.verse?.han && ai.verse.meaning) {
         return this.local.reasoningChain({ ...scenario, dtq: ai.verse }, { ...choice, think: ai.think, bond: ai.bond });
       }

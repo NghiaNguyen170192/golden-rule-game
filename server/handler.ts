@@ -138,6 +138,11 @@ function check(...cues: Text[]): void {
 
 const child = (words: string) => `<child>${words.replace(/[<>]/g, "")}</child>`;
 
+/** Vietnamese pronouns depend on who is speaking, so show the model this villager's own lines. */
+const voice = (s: Scenario) =>
+  `${s.npc.name.vi}'s own lines: ${[s.npcLine, ...s.choices.map((c) => c.reaction)].map((l) => l.vi).join(" ")}
+Inside quotation marks, ${s.npc.name.vi} calls themself and the child exactly as in those lines. Outside quotation marks the child is "em".`;
+
 const sceneBrief = (s: Scenario) =>
   `Scene: ${s.situation.en}\n${s.npc.name.en} (${s.npc.role.en}${s.npc.older ? ", older than the child" : ", not older than the child"}) says: ${s.npcLine.en}`;
 
@@ -158,6 +163,7 @@ async function read(env: Env, s: Scenario, words: string): Promise<ReadReply> {
       feel: text,
     }),
     `${sceneBrief(s)}
+${voice(s)}
 The child says what they would do: ${child(words)}
 Prepared choices:
 ${s.choices.map((c) => `- ${c.id} (${c.kind}): ${c.label.en}`).join("\n")}
@@ -166,7 +172,7 @@ Set match to a prepared choice only if the child clearly means the same action. 
 kind: "ethical" if the idea is kind to ${s.npc.name.en}, "unethical" if it would hurt or ignore them, "open" if it depends.
 reaction: what ${s.npc.name.en} does or says right after. feel: how ${s.npc.name.en} may feel. Do not teach a lesson and do not quote any proverb yet.`,
   );
-  if (out.status === "ok" && out.match === "new") check(out.reaction, out.feel);
+  if (out.status === "ok") check(out.reaction, out.feel);
   return out;
 }
 
@@ -235,7 +241,7 @@ export async function handle(req: Request, env: Env, ctx: Ctx): Promise<Response
   const origin = req.headers.get("origin") ?? "";
   const allowed = (env.ALLOWED_ORIGINS ?? "").split(",").map((o) => o.trim()).filter(Boolean);
   const cors: Record<string, string> = allowed.includes(origin)
-    ? { "access-control-allow-origin": origin, "access-control-allow-headers": "content-type", "access-control-allow-methods": "POST", vary: "origin" }
+    ? { "access-control-allow-origin": origin, "access-control-allow-headers": "content-type", "access-control-allow-methods": "POST", "access-control-max-age": "86400", vary: "origin" }
     : {};
   const reply = (code: number, body: unknown) =>
     new Response(JSON.stringify(body), { status: code, headers: { "content-type": "application/json", "cache-control": "no-store", ...cors } });

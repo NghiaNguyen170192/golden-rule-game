@@ -50,6 +50,28 @@ describe("HybridReasoner", () => {
     expect(chain).toContain("Huynh đạo hữu");
   });
 
+  it("answers in the child's own words even when the idea matches a card", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (url: string) =>
+      new Response(JSON.stringify(
+        url.endsWith("/read")
+          ? { status: "ok", match: greet.id, kind: "ethical", mood: "happy", reaction: T("a"), feel: T("b") }
+          : { status: "ok", think: T("c"), bond: T("d"), verse: { han: "Huynh đạo hữu, đệ đạo cung.", meaning: T("e") } },
+      ))));
+    const r = make();
+    const { choice } = await r.classifyIdea(grandpa, "em chào ông");
+    expect(choice).toMatchObject({ id: greet.id, kind: greet.kind, reaction: T("a"), feel: T("b") });
+    const chain = (await r.reasoningChain(grandpa, choice!, "em chào ông")).map((s) => s.text.vi).join(" ");
+    expect(chain).toContain(T("d").vi);
+  });
+
+  it("tries once more after a server error", async () => {
+    const ok = { status: "ok", values: ["care"], perspective: false, confidence: 0.9, feedback: T("") };
+    const f = vi.fn().mockResolvedValueOnce(new Response("{}", { status: 502 })).mockResolvedValueOnce(new Response(JSON.stringify(ok)));
+    vi.stubGlobal("fetch", f);
+    expect((await make().evaluateWhy("vì ông mệt", grandpa, greet)).source).toBe("ai");
+    expect(f).toHaveBeenCalledTimes(2);
+  });
+
   it.each([
     ["errors", reply({ error: "upstream" }, 502)],
     ["unsafe text", reply({ status: "ok", values: ["respect"], perspective: false, confidence: 0.9, feedback: { vi: "Em được 10 điểm!", en: "10 points!" } })],

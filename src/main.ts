@@ -14,7 +14,7 @@ const host = document.getElementById("app")!;
 const scene = new VillageScene();
 const dialogue = new Dialogue(
   host,
-  new HybridReasoner({ url: AI_URL, allowed: consent.ai, timeoutMs: Number(import.meta.env.VITE_AI_TIMEOUT_MS) || 2000 }),
+  new HybridReasoner({ url: AI_URL, allowed: consent.ai, timeoutMs: Number(import.meta.env.VITE_AI_TIMEOUT_MS) || undefined }),
 );
 const quiz = new Quiz(host);
 const hud = mountHud(host, {

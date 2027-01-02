@@ -24,10 +24,10 @@ The game is a static site, so **anything in its build is public, including a key
 ```
 child's own words -> distress check + masking (in the browser)
    -> Worker: same checks, rate limit -> retrieval -> OpenAI (+ moderation) -> output checks
-   -> game.  No consent, offline, over 2 s, or a failed check -> LocalReasoner
+   -> game.  No consent, offline, over 10 s, or a failed check -> LocalReasoner
 ```
 
-Cards use teacher-written lines. Only words a child types or says go to the AI, and only after a parent and the child agree.
+When a child types or says something, the AI answers it: the villager's reaction, the reasoning steps and the feedback. Picture cards use teacher-written lines. Words go to the AI only after a parent and the child agree.
 
 **Deploy with GitHub** (Settings → Secrets and variables → Actions):
 
@@ -37,7 +37,7 @@ Cards use teacher-written lines. Only words a child types or says go to the AI, 
 | Secret | `CLOUDFLARE_API_TOKEN` | Token made from the "Edit Cloudflare Workers" template |
 | Secret | `CLOUDFLARE_ACCOUNT_ID` | Shown in the Cloudflare dashboard |
 | Variable | `ENABLE_AI` | `true` to deploy the proxy and switch AI on; anything else keeps the game local-only |
-| Variable | `AI_TIMEOUT_MS` | Optional, default `2000` |
+| Variable | `AI_TIMEOUT_MS` | Optional: how long to wait for a reply, default `10000`. Replies usually take 2 to 5 seconds. |
 
 Then push to `main` or run **Deploy to GitHub Pages**. Model, effort and allowed sites are in `server/wrangler.toml`.
 
